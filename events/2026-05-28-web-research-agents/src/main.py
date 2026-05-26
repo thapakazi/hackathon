@@ -39,18 +39,46 @@ class FetchResult:
 
 
 async def fetch_with_unblocker(url: str) -> str:
-    """Placeholder for headless browser / proxy fallback.
+    """Fetch page content using browser-use AI agent for JS-heavy pages.
 
-    Drop in Playwright, Bright Data, or browser-use here at the hackathon.
-    For now returns mock HTML to keep the pipeline testable.
+    Falls back to mock content if browser-use is not installed.
+    Requires GOOGLE_API_KEY env var for the LLM that drives the browser.
     """
-    logger.info(f"[unblocker] Fetching {url} via heavy path (mock)")
-    return (
-        f"<html><body><h1>Mock Unblocker Result</h1>"
-        f"<p>This is simulated content for {url} as if a headless browser "
-        f"rendered it. Replace this function with a real unblocker at the event.</p>"
-        f"</body></html>"
-    )
+    try:
+        from browser_use import Agent, Browser
+        from langchain_google_genai import ChatGoogleGenerativeAI
+    except ImportError:
+        logger.warning("[unblocker] browser-use not installed, returning mock content. Install with: uv pip install -e '.[browser]'")
+        return (
+            f"<html><body><h1>Mock Unblocker Result</h1>"
+            f"<p>This is simulated content for {url}. "
+            f"Install browser-use for real browser fallback.</p>"
+            f"</body></html>"
+        )
+
+    logger.info(f"[unblocker] Fetching {url} via browser-use agent")
+    try:
+        browser = Browser()
+        llm = ChatGoogleGenerativeAI(model="gemini-2.0-flash")
+        agent = Agent(
+            task=f"Navigate to {url} and extract ALL visible text content from the page. Return the complete text.",
+            llm=llm,
+            browser=browser,
+        )
+        result = await agent.run()
+        await browser.close()
+
+        content = result.final_result() if result.final_result() else ""
+        if content:
+            logger.info(f"[unblocker] Successfully extracted {len(content)} chars from {url}")
+            return f"<html><body>{content}</body></html>"
+        else:
+            logger.warning(f"[unblocker] browser-use returned empty content for {url}")
+            return f"<html><body><p>No content extracted from {url}</p></body></html>"
+
+    except Exception as e:
+        logger.error(f"[unblocker] browser-use failed for {url}: {e}")
+        return f"<html><body><p>Browser fetch failed for {url}: {e}</p></body></html>"
 
 
 async def fetch_page_content(url: str) -> FetchResult:
