@@ -155,3 +155,68 @@ async def extract_research(html_content: str, source_url: str, question: str) ->
         f"Set source_url in citations to: {source_url}"
     )
     return await _call_llm(prompt)
+
+
+async def run_research(question: str, urls: list[str], max_concurrent: int = 3) -> list[ResearchResult]:
+    """Full research pipeline: fetch all URLs -> extract data -> return validated results.
+
+    Orchestrates the complete flow with bounded concurrency and retry logic.
+    """
+    semaphore = asyncio.Semaphore(max_concurrent)
+
+    async def _process_url(url: str) -> ResearchResult | None:
+        async with semaphore:
+            # Fetch with retry
+            try:
+                fetch_result = await retry_with_backoff(
+                    lambda: fetch_page_content(url),
+                    max_retries=3,
+                    base_delay=2.0,
+                )
+            except Exception as e:
+                logger.error(f"[pipeline] All retries failed for {url}: {e}")
+                return None
+
+            if not fetch_result.success or not fetch_result.content:
+                logger.warning(f"[pipeline] Fetch returned empty/failed for {url}")
+                return None
+
+            # Extract structured data
+            try:
+                return await extract_research(
+                    html_content=fetch_result.content,
+                    source_url=url,
+                    question=question,
+                )
+            except Exception as e:
+                logger.error(f"[pipeline] Extraction failed for {url}: {e}")
+                return None
+
+    tasks = [_process_url(url) for url in urls]
+    raw_results = await asyncio.gather(*tasks)
+    return [r for r in raw_results if r is not None]
+
+
+async def main():
+    """Entry point — run a demo research query."""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
+
+    # Demo: research a company from a URL
+    question = "What is this company's core product and who is their target audience?"
+    urls = [
+        "https://openai.com/about",
+        # Add more target URLs here
+    ]
+
+    logger.info(f"Starting research: {question}")
+    logger.info(f"Target URLs: {urls}")
+
+    results = await run_research(question=question, urls=urls)
+
+    for i, result in enumerate(results):
+        logger.info(f"\n--- Result {i + 1} ---")
+        print(result.model_dump_json(indent=2))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
