@@ -1,0 +1,140 @@
+"""FastAPI server for the research agent dashboard."""
+import asyncio
+import json
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from fastapi import FastAPI, BackgroundTasks
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
+from sse_starlette.sse import EventSourceResponse
+
+from src.main import run_research
+
+app = FastAPI(title="Research Agent Dashboard")
+
+# --- Job storage (in-memory) ---
+
+@dataclass
+class Job:
+    job_id: str
+    url: str
+    question: str
+    status: str = "running"
+    steps: list = field(default_factory=list)
+    result: dict | None = None
+    created_at: float = field(default_factory=time.time)
+    duration_ms: float | None = None
+    queue: asyncio.Queue = field(default_factory=asyncio.Queue)
+
+
+jobs: dict[str, Job] = {}
+
+
+# --- Request model ---
+
+class ResearchRequest(BaseModel):
+    url: str
+    question: str = "What is this company's core product and who is their target audience?"
+
+
+# --- Routes ---
+
+@app.get("/", response_class=HTMLResponse)
+async def root():
+    html_path = Path(__file__).parent / "static" / "dashboard.html"
+    return HTMLResponse(html_path.read_text())
+
+
+@app.get("/api/jobs")
+async def list_jobs():
+    return [
+        {
+            "job_id": j.job_id,
+            "url": j.url,
+            "question": j.question,
+            "status": j.status,
+            "step_count": len(j.steps),
+            "duration_ms": j.duration_ms,
+            "created_at": j.created_at,
+        }
+        for j in sorted(jobs.values(), key=lambda j: j.created_at, reverse=True)
+    ]
+
+
+@app.get("/api/jobs/{job_id}")
+async def get_job(job_id: str):
+    job = jobs.get(job_id)
+    if not job:
+        return {"error": "not found"}
+    return {
+        "job_id": job.job_id,
+        "url": job.url,
+        "question": job.question,
+        "status": job.status,
+        "steps": job.steps,
+        "result": job.result,
+        "created_at": job.created_at,
+        "duration_ms": job.duration_ms,
+    }
+
+
+@app.post("/api/research")
+async def create_research(req: ResearchRequest, background_tasks: BackgroundTasks):
+    job_id = str(uuid.uuid4())[:8]
+    job = Job(job_id=job_id, url=req.url, question=req.question)
+    jobs[job_id] = job
+    background_tasks.add_task(_run_job, job)
+    return {"job_id": job_id}
+
+
+@app.get("/api/research/{job_id}/stream")
+async def stream_events(job_id: str):
+    job = jobs.get(job_id)
+    if not job:
+        return {"error": "not found"}
+
+    async def event_generator():
+        # Send existing steps first (for reconnects)
+        for step in job.steps:
+            yield {"event": "step", "data": json.dumps(step)}
+        # Stream new events
+        while True:
+            event = await job.queue.get()
+            if event is None:
+                break
+            yield {"event": "step", "data": json.dumps(event)}
+
+    return EventSourceResponse(event_generator())
+
+
+# --- Background job runner ---
+
+async def _run_job(job: Job):
+    """Run the research pipeline and push events to the job's queue."""
+    async def emit(event: dict):
+        job.steps.append(event)
+        await job.queue.put(event)
+
+    t0 = time.time()
+    try:
+        results = await run_research(
+            question=job.question,
+            urls=[job.url],
+            event_callback=emit,
+        )
+        job.duration_ms = (time.time() - t0) * 1000
+        if results:
+            job.status = "completed"
+            job.result = results[0].model_dump()
+        else:
+            job.status = "failed"
+    except Exception as e:
+        job.duration_ms = (time.time() - t0) * 1000
+        job.status = "failed"
+        await emit({"step": "job", "status": "failed", "detail": str(e), "duration_ms": job.duration_ms, "timestamp": time.time()})
+
+    # Signal end of stream
+    await job.queue.put(None)
