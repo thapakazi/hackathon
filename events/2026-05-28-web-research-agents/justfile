@@ -43,7 +43,7 @@ run:
 
 # Run research on a specific URL
 research url question="What is this company's core product and who is their target audience?":
-    uv run python -c "import asyncio; from src.main import run_research; results = asyncio.run(run_research('{{question}}', ['{{url}}'])); [print(r.model_dump_json(indent=2)) for r in results]"
+    uv run python -m src.cli "{{url}}" -q "{{question}}"
 
 # Install all dependencies
 install:
