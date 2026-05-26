@@ -8,7 +8,9 @@ import json
 import logging
 import os
 import subprocess
+import time
 from dataclasses import dataclass
+from typing import Callable, Awaitable
 
 import httpx
 from dotenv import load_dotenv
@@ -39,6 +41,21 @@ def _is_bot_wall(html: str) -> bool:
     """Detect fake 200 responses that are actually bot verification pages."""
     lower = html.lower()
     return any(pattern in lower for pattern in BOT_WALL_PATTERNS)
+
+
+EventCallback = Callable[[dict], Awaitable[None]] | None
+
+
+async def _emit(callback: EventCallback, step: str, status: str, detail: str = "", duration_ms: float | None = None):
+    """Emit a step event if callback is provided."""
+    if callback:
+        await callback({
+            "step": step,
+            "status": status,
+            "detail": detail,
+            "duration_ms": duration_ms,
+            "timestamp": time.time(),
+        })
 
 
 class Citation(BaseModel):
@@ -137,14 +154,11 @@ async def fetch_with_browser_use(url: str) -> str:
         return ""
 
 
-async def fetch_page_content(url: str) -> FetchResult:
-    """Three-tier fetcher: httpx → Playwright → browser-use.
-
-    Tier 1 (fast): httpx for static/server-rendered pages
-    Tier 2 (JS rendering): Playwright headless Chromium, no LLM needed
-    Tier 3 (AI navigation): browser-use for consent walls, complex interactions
-    """
+async def fetch_page_content(url: str, event_callback: EventCallback = None) -> FetchResult:
+    """Three-tier fetcher: httpx → Playwright → browser-use."""
     # Tier 1: fast httpx path
+    await _emit(event_callback, "fetch_tier1", "started", f"httpx GET {url}")
+    t0 = time.time()
     try:
         async with httpx.AsyncClient() as client:
             resp = await client.get(
@@ -153,31 +167,49 @@ async def fetch_page_content(url: str) -> FetchResult:
                 timeout=30.0,
                 follow_redirects=True,
             )
+        elapsed = (time.time() - t0) * 1000
 
         if resp.status_code in (403, 429):
             logger.warning(f"[fast_path] {url} returned {resp.status_code}, escalating to Playwright")
+            await _emit(event_callback, "fetch_tier1", "escalated", f"HTTP {resp.status_code}", elapsed)
         elif len(resp.text) < MIN_CONTENT_LENGTH:
             logger.warning(f"[fast_path] {url} content too short ({len(resp.text)} chars), escalating to Playwright")
+            await _emit(event_callback, "fetch_tier1", "escalated", f"content too short ({len(resp.text)} chars)", elapsed)
         elif _is_bot_wall(resp.text):
-            logger.warning(f"[fast_path] {url} returned bot wall / verification page, escalating to Playwright")
+            logger.warning(f"[fast_path] {url} returned bot wall, escalating to Playwright")
+            await _emit(event_callback, "bot_check", "detected", "bot wall pattern matched")
+            await _emit(event_callback, "fetch_tier1", "escalated", "bot wall detected", elapsed)
         else:
+            await _emit(event_callback, "fetch_tier1", "success", f"{resp.status_code} OK, {len(resp.text)} chars", elapsed)
             return FetchResult(content=resp.text, method="fast_path", success=True)
 
     except httpx.HTTPError as e:
+        elapsed = (time.time() - t0) * 1000
         logger.warning(f"[fast_path] {url} HTTP error: {e}, escalating to Playwright")
+        await _emit(event_callback, "fetch_tier1", "escalated", f"HTTP error: {e}", elapsed)
 
-    # Tier 2: Playwright (JS rendering, free, no LLM)
+    # Tier 2: Playwright
+    await _emit(event_callback, "fetch_tier2", "started", f"Playwright rendering {url}")
+    t0 = time.time()
     content = await fetch_with_playwright(url)
+    elapsed = (time.time() - t0) * 1000
     if content:
+        await _emit(event_callback, "fetch_tier2", "success", f"{len(content)} chars", elapsed)
         return FetchResult(content=content, method="playwright", success=True)
 
-    # Tier 3: browser-use (AI-driven, needs API key)
+    await _emit(event_callback, "fetch_tier2", "escalated", "empty or failed", elapsed)
+
+    # Tier 3: browser-use
     logger.warning(f"[playwright] Failed or empty for {url}, escalating to browser-use")
+    await _emit(event_callback, "fetch_tier3", "started", f"browser-use {url}")
+    t0 = time.time()
     content = await fetch_with_browser_use(url)
+    elapsed = (time.time() - t0) * 1000
     if content:
+        await _emit(event_callback, "fetch_tier3", "success", f"{len(content)} chars", elapsed)
         return FetchResult(content=content, method="browser_use", success=True)
 
-    # All tiers exhausted
+    await _emit(event_callback, "fetch_tier3", "failed", "all tiers exhausted", elapsed)
     logger.error(f"[fetch] All tiers failed for {url}")
     return FetchResult(content="", method="all_failed", success=False)
 
@@ -301,34 +333,41 @@ async def _call_llm(prompt: str) -> ResearchResult:
         raise ValueError(f"Unknown LLM_BACKEND: {backend}. Use 'gemini', 'claude_cli', or 'auto'.")
 
 
-async def extract_research(html_content: str, source_url: str, question: str) -> ResearchResult:
-    """Extract structured research data from HTML using LLM.
-
-    Sends page content + question to the model, receives schema-validated output.
-    """
+async def extract_research(html_content: str, source_url: str, question: str, event_callback: EventCallback = None) -> ResearchResult:
+    """Extract structured research data from HTML using LLM."""
     prompt = (
         f"Research question: {question}\n\n"
         f"Source URL: {source_url}\n\n"
-        f"Page content:\n{html_content[:15000]}\n\n"  # truncate to avoid token limits
+        f"Page content:\n{html_content[:15000]}\n\n"
         f"Extract the company research data from the above content. "
         f"Set source_url in citations to: {source_url}"
     )
-    return await _call_llm(prompt)
+    backend = _get_llm_backend()
+    await _emit(event_callback, "llm_extract", "started", f"backend: {backend}")
+    t0 = time.time()
+    try:
+        result = await _call_llm(prompt)
+        elapsed = (time.time() - t0) * 1000
+        await _emit(event_callback, "llm_extract", "success", f"{backend}, {len(result.citations)} citations", elapsed)
+    except Exception as e:
+        elapsed = (time.time() - t0) * 1000
+        await _emit(event_callback, "llm_extract", "failed", str(e), elapsed)
+        raise
+
+    await _emit(event_callback, "validation", "passed", f"{len(result.citations)} citations, {len(result.target_audience)} audiences")
+    return result
 
 
-async def run_research(question: str, urls: list[str], max_concurrent: int = 3) -> list[ResearchResult]:
-    """Full research pipeline: fetch all URLs -> extract data -> return validated results.
-
-    Orchestrates the complete flow with bounded concurrency and retry logic.
-    """
+async def run_research(question: str, urls: list[str], max_concurrent: int = 3, event_callback: EventCallback = None) -> list[ResearchResult]:
+    """Full research pipeline: fetch all URLs -> extract data -> return validated results."""
     semaphore = asyncio.Semaphore(max_concurrent)
+    job_t0 = time.time()
 
     async def _process_url(url: str) -> ResearchResult | None:
         async with semaphore:
-            # Fetch with retry
             try:
                 fetch_result = await retry_with_backoff(
-                    lambda: fetch_page_content(url),
+                    lambda: fetch_page_content(url, event_callback=event_callback),
                     max_retries=3,
                     base_delay=2.0,
                 )
@@ -340,12 +379,12 @@ async def run_research(question: str, urls: list[str], max_concurrent: int = 3) 
                 logger.warning(f"[pipeline] Fetch returned empty/failed for {url}")
                 return None
 
-            # Extract structured data
             try:
                 return await extract_research(
                     html_content=fetch_result.content,
                     source_url=url,
                     question=question,
+                    event_callback=event_callback,
                 )
             except Exception as e:
                 logger.error(f"[pipeline] Extraction failed for {url}: {e}")
@@ -353,7 +392,12 @@ async def run_research(question: str, urls: list[str], max_concurrent: int = 3) 
 
     tasks = [_process_url(url) for url in urls]
     raw_results = await asyncio.gather(*tasks)
-    return [r for r in raw_results if r is not None]
+    results = [r for r in raw_results if r is not None]
+
+    elapsed = (time.time() - job_t0) * 1000
+    status = "completed" if results else "failed"
+    await _emit(event_callback, "job", status, f"{len(results)} results, {elapsed:.0f}ms", elapsed)
+    return results
 
 
 async def main():
