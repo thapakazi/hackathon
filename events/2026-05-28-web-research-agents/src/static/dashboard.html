@@ -1,4 +1,207 @@
 <!DOCTYPE html>
-<html><head><title>Research Agent Dashboard</title></head>
-<body><h1>Research Agent Dashboard</h1><p>Coming soon...</p></body>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Research Agent Dashboard</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, 'Segoe UI', monospace; background: #0d1117; color: #c9d1d9; display: flex; height: 100vh; }
+
+  /* Sidebar */
+  .sidebar { width: 240px; background: #010409; border-right: 1px solid #30363d; display: flex; flex-direction: column; }
+  .sidebar-header { padding: 16px; font-size: 12px; color: #8b949e; text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid #30363d; }
+  .sidebar-list { flex: 1; overflow-y: auto; }
+  .sidebar-item { padding: 10px 16px; cursor: pointer; border-left: 3px solid transparent; border-bottom: 1px solid #21262d; }
+  .sidebar-item:hover { background: #161b22; }
+  .sidebar-item.active { background: #161b22; border-left-color: #58a6ff; }
+  .sidebar-item .domain { font-size: 13px; }
+  .sidebar-item .meta { font-size: 11px; color: #8b949e; margin-top: 2px; }
+  .status-icon { margin-right: 6px; }
+  .status-running { color: #d29922; }
+  .status-completed { color: #3fb950; }
+  .status-failed { color: #f85149; }
+
+  /* Main */
+  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .main-header { padding: 16px; border-bottom: 1px solid #30363d; font-size: 14px; font-weight: 600; }
+
+  /* Form */
+  .form { display: flex; gap: 8px; padding: 16px; border-bottom: 1px solid #30363d; }
+  .form input { flex: 1; padding: 8px 12px; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; color: #c9d1d9; font-size: 13px; }
+  .form input:focus { outline: none; border-color: #58a6ff; }
+  .form button { padding: 8px 20px; background: #238636; border: 1px solid #2ea043; border-radius: 6px; color: #fff; font-size: 13px; cursor: pointer; white-space: nowrap; }
+  .form button:hover { background: #2ea043; }
+  .form button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* Content */
+  .content { flex: 1; overflow-y: auto; padding: 16px; }
+  .empty-state { color: #8b949e; text-align: center; margin-top: 80px; }
+
+  /* Steps */
+  .job-title { font-size: 14px; color: #58a6ff; margin-bottom: 12px; }
+  .step { display: flex; align-items: center; padding: 8px 10px; margin: 4px 0; border-radius: 6px; font-size: 12px; }
+  .step.success { background: #0d1b12; color: #3fb950; }
+  .step.running { background: #1c1a0e; color: #d29922; }
+  .step.pending { background: #161b22; color: #8b949e; }
+  .step.failed { background: #1b0d0d; color: #f85149; }
+  .step.escalated { background: #1b1a0d; color: #d29922; }
+  .step-icon { width: 20px; text-align: center; margin-right: 8px; }
+  .step-name { font-weight: 600; margin-right: 8px; min-width: 100px; }
+  .step-detail { flex: 1; color: #8b949e; }
+  .step-time { color: #8b949e; margin-left: 8px; }
+
+  /* Result */
+  .result-toggle { color: #58a6ff; cursor: pointer; margin-top: 16px; font-size: 13px; user-select: none; }
+  .result-json { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 12px; margin-top: 8px; font-size: 11px; white-space: pre-wrap; word-break: break-word; overflow-x: auto; display: none; }
+  .result-json.open { display: block; }
+</style>
+</head>
+<body>
+
+<div class="sidebar">
+  <div class="sidebar-header">Runs</div>
+  <div class="sidebar-list" id="sidebar-list"></div>
+</div>
+
+<div class="main">
+  <div class="main-header">Research Agent Dashboard</div>
+  <div class="form">
+    <input type="text" id="url-input" placeholder="https://stripe.com">
+    <input type="text" id="question-input" placeholder="What is this company's core product?" value="What is this company's core product and who is their target audience?">
+    <button id="submit-btn" onclick="submitResearch()">Research</button>
+  </div>
+  <div class="content" id="content">
+    <div class="empty-state">Submit a URL to start researching</div>
+  </div>
+</div>
+
+<script>
+let activeJobId = null;
+let eventSource = null;
+let jobsCache = {};
+
+async function submitResearch() {
+  const url = document.getElementById('url-input').value.trim();
+  const question = document.getElementById('question-input').value.trim();
+  if (!url) return;
+
+  const btn = document.getElementById('submit-btn');
+  btn.disabled = true;
+
+  const resp = await fetch('/api/research', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({url, question}),
+  });
+  const data = await resp.json();
+
+  btn.disabled = false;
+  document.getElementById('url-input').value = '';
+
+  jobsCache[data.job_id] = {job_id: data.job_id, url, question, status: 'running', steps: [], result: null, duration_ms: null, created_at: Date.now()/1000};
+  selectJob(data.job_id);
+  renderSidebar();
+  startStream(data.job_id);
+}
+
+function startStream(jobId) {
+  if (eventSource) eventSource.close();
+  eventSource = new EventSource('/api/research/' + jobId + '/stream');
+  eventSource.addEventListener('step', function(e) {
+    const event = JSON.parse(e.data);
+    const job = jobsCache[jobId];
+    if (job) {
+      job.steps.push(event);
+      if (event.step === 'job') {
+        job.status = event.status;
+        job.duration_ms = event.duration_ms;
+        eventSource.close();
+        fetchJobResult(jobId);
+      }
+      renderSidebar();
+      if (activeJobId === jobId) renderJob(job);
+    }
+  });
+  eventSource.onerror = function() { eventSource.close(); };
+}
+
+async function fetchJobResult(jobId) {
+  const resp = await fetch('/api/jobs/' + jobId);
+  const data = await resp.json();
+  if (jobsCache[jobId]) {
+    jobsCache[jobId].result = data.result;
+    jobsCache[jobId].status = data.status;
+    jobsCache[jobId].duration_ms = data.duration_ms;
+    if (activeJobId === jobId) renderJob(jobsCache[jobId]);
+    renderSidebar();
+  }
+}
+
+function selectJob(jobId) {
+  activeJobId = jobId;
+  const job = jobsCache[jobId];
+  if (job) renderJob(job);
+  renderSidebar();
+}
+
+function renderSidebar() {
+  const list = document.getElementById('sidebar-list');
+  const sorted = Object.values(jobsCache).sort(function(a, b) { return (b.created_at || 0) - (a.created_at || 0); });
+  list.innerHTML = sorted.map(function(j) {
+    const icon = j.status === 'running' ? '\u27F3' : j.status === 'completed' ? '\u2713' : '\u2717';
+    const cls = 'status-' + j.status;
+    const domain = j.url.replace(/^https?:\/\//, '').split('/')[0];
+    const dur = j.duration_ms ? (j.duration_ms/1000).toFixed(1) + 's' : '...';
+    const active = j.job_id === activeJobId ? 'active' : '';
+    return '<div class="sidebar-item ' + active + '" onclick="selectJob(\'' + j.job_id + '\')">'
+      + '<div class="domain"><span class="status-icon ' + cls + '">' + icon + '</span>' + domain + '</div>'
+      + '<div class="meta">' + dur + '</div>'
+      + '</div>';
+  }).join('');
+}
+
+function renderJob(job) {
+  const content = document.getElementById('content');
+  const domain = job.url.replace(/^https?:\/\//, '').split('/')[0];
+
+  let stepsHtml = job.steps
+    .filter(function(s) { return s.step !== 'job'; })
+    .map(function(s) {
+      let cls = (s.status === 'success' || s.status === 'passed' || s.status === 'clean') ? 'success'
+        : s.status === 'started' ? 'running'
+        : (s.status === 'escalated' || s.status === 'detected') ? 'escalated'
+        : s.status === 'failed' ? 'failed' : 'pending';
+      let icon = cls === 'success' ? '\u2713' : cls === 'running' ? '\u27F3' : cls === 'escalated' ? '\u2197' : cls === 'failed' ? '\u2717' : '\u25CB';
+      let dur = s.duration_ms ? (s.duration_ms/1000).toFixed(1) + 's' : '';
+      return '<div class="step ' + cls + '">'
+        + '<div class="step-icon">' + icon + '</div>'
+        + '<div class="step-name">' + s.step + '</div>'
+        + '<div class="step-detail">' + (s.detail || s.status) + '</div>'
+        + '<div class="step-time">' + dur + '</div>'
+        + '</div>';
+    }).join('');
+
+  let resultHtml = '';
+  if (job.result) {
+    resultHtml = '<div class="result-toggle" onclick="this.nextElementSibling.classList.toggle(\'open\')">\u25B6 Result JSON</div>'
+      + '<div class="result-json">' + JSON.stringify(job.result, null, 2) + '</div>';
+  }
+
+  content.innerHTML = '<div class="job-title">' + domain + ' &mdash; "' + job.question + '"</div>'
+    + stepsHtml
+    + resultHtml;
+}
+
+// Load existing jobs on page load
+(async function() {
+  const resp = await fetch('/api/jobs');
+  const data = await resp.json();
+  data.forEach(function(j) {
+    jobsCache[j.job_id] = Object.assign({}, j, {steps: [], result: null});
+  });
+  renderSidebar();
+})();
+</script>
+</body>
 </html>
