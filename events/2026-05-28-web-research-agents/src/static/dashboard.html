@@ -80,6 +80,30 @@
 let activeJobId = null;
 let eventSource = null;
 let jobsCache = {};
+const STORAGE_KEY = 'research_agent_jobs';
+
+function saveToStorage() {
+  // Save completed/failed jobs (skip running — they won't resume after reload)
+  const toSave = {};
+  Object.entries(jobsCache).forEach(function(entry) {
+    var id = entry[0], j = entry[1];
+    if (j.status !== 'running') toSave[id] = j;
+  });
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave)); } catch(e) {}
+}
+
+function loadFromStorage() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      Object.entries(saved).forEach(function(entry) {
+        var id = entry[0], j = entry[1];
+        if (!jobsCache[id]) jobsCache[id] = j;
+      });
+    }
+  } catch(e) {}
+}
 
 async function submitResearch() {
   const url = document.getElementById('url-input').value.trim();
@@ -118,6 +142,7 @@ function startStream(jobId) {
         job.duration_ms = event.duration_ms;
         eventSource.close();
         fetchJobResult(jobId);
+        saveToStorage();
       }
       renderSidebar();
       if (activeJobId === jobId) renderJob(job);
@@ -133,6 +158,7 @@ async function fetchJobResult(jobId) {
     jobsCache[jobId].result = data.result;
     jobsCache[jobId].status = data.status;
     jobsCache[jobId].duration_ms = data.duration_ms;
+    saveToStorage();
     if (activeJobId === jobId) renderJob(jobsCache[jobId]);
     renderSidebar();
   }
@@ -193,13 +219,19 @@ function renderJob(job) {
     + resultHtml;
 }
 
-// Load existing jobs on page load
+// Load from localStorage first, then merge server state
 (async function() {
-  const resp = await fetch('/api/jobs');
-  const data = await resp.json();
-  data.forEach(function(j) {
-    jobsCache[j.job_id] = Object.assign({}, j, {steps: [], result: null});
-  });
+  loadFromStorage();
+  renderSidebar();
+  try {
+    const resp = await fetch('/api/jobs');
+    const data = await resp.json();
+    data.forEach(function(j) {
+      if (!jobsCache[j.job_id]) {
+        jobsCache[j.job_id] = Object.assign({}, j, {steps: [], result: null});
+      }
+    });
+  } catch(e) { /* server might not be running — localStorage still works */ }
   renderSidebar();
 })();
 </script>
