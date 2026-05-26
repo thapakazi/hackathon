@@ -9,85 +9,83 @@
 - **RSVP:** https://luma.com/7i14z253?tk=YYGwUY
 - **Registered:** 233+ attendees
 
-## What We're Building
+## Quick Start
 
-A **deep-research agent** that returns structured, citation-backed JSON.
-
-- **Input:** Company product/market questions
-- **Output:** Schema-validated JSON with citations from multiple web sources
-- **Testing:** Scale mode with concurrency, bounded retries, and basic metrics
-
-## Production Failure Modes to Handle
-
-- JavaScript-heavy pages (SPAs, dynamic content)
-- Inconsistent results across sessions/geographies
-- Rate limiting and blocks
-- Retry logic failures
-- Silent extraction errors
-
-## Deliverables
-
-A deployable agent (Node or Python) with:
-- Multi-source retrieval
-- Schema-first extraction validation
-- Session controls
-- Concurrency patterns
-- Bounded retry/backoff logic
-- Metrics output
-
-Credits provided to keep running after the event.
-
-## Target Audience
-
-Advanced developers, AI engineers, full-stack devs, founders. Not beginner-friendly.
-
----
-
-## Strategy & Preparation
-
-### Pre-Hackathon TODO
-
-- [ ] Decide stack: Node.js vs Python
-- [ ] Familiarize with Bright Data APIs (web scraping, SERP, proxies)
-- [ ] Set up local dev environment
-- [ ] Review schema validation libraries (Zod for Node / Pydantic for Python)
-- [ ] Study common web scraping anti-patterns and resilience patterns
-- [ ] Prepare a boilerplate with retry/backoff logic
-- [ ] Research existing deep-research agent architectures (e.g., LangChain, CrewAI patterns)
-
-### Technical Prep
-
-- [ ] Understand Bright Data's proxy/scraping infrastructure
-- [ ] Review JSON schema validation best practices
-- [ ] Study concurrency patterns (asyncio / worker pools)
-- [ ] Prepare citation extraction strategies (URL + relevant snippet)
-
-### Architecture Sketch
-
-```
-[User Query] -> [Query Planner] -> [Multi-Source Retriever]
-                                        |
-                    +-------------------+-------------------+
-                    |                   |                   |
-              [Source A]          [Source B]          [Source C]
-              (via Bright Data)   (via Bright Data)  (via Bright Data)
-                    |                   |                   |
-                    +-------------------+-------------------+
-                                        |
-                                [Content Extractor]
-                                        |
-                                [Schema Validator]
-                                        |
-                            [Structured JSON Output]
-                            (with citations & metrics)
+```bash
+cd events/2026-05-28-web-research-agents
+just install              # install core deps
+just install-playwright   # add Playwright (JS rendering)
+just test                 # run all 24 tests
+just research https://stripe.com "What is Stripe's pricing?"
+just --list               # see all commands
 ```
 
-### Key Differentiators to Aim For
+## What's Built (Pre-Hackathon PoC)
 
-1. **Robustness** — graceful degradation when sources fail
-2. **Accuracy** — citation-backed claims, no hallucination
-3. **Speed** — concurrent retrieval with smart timeouts
-4. **Observability** — built-in metrics (latency, success rate, retry count)
+### Architecture
+
+```
+[User Query + URL]
+     |
+[3-Tier Fetcher]
+     |-- Tier 1: httpx         (fast, free, static pages)
+     |-- Tier 2: Playwright    (JS rendering, free, no LLM)
+     |-- Tier 3: browser-use   (AI navigation, needs API key)
+     |
+     Bot wall detection (fake 200s: "please wait", captcha, etc.)
+     |
+[LLM Extraction]  ← claude CLI (free) or Gemini (API key)
+     |
+[Pydantic Validation]
+     |
+[Structured JSON + Citations]
+```
+
+### Components Done
+
+| Component | Status | Details |
+|---|---|---|
+| **Pydantic schemas** | Done | `Citation` + `ResearchResult` models, strict validation |
+| **3-tier fetcher** | Done | httpx → Playwright → browser-use fallback chain |
+| **Bot wall detection** | Done | Catches fake 200s (Reddit, Cloudflare, etc.) |
+| **Retry + backoff** | Done | Exponential backoff, 3 attempts, 2s→4s, bounded |
+| **Concurrency** | Done | `asyncio.Semaphore(3)`, thundering herd protection |
+| **LLM extraction** | Done | Multi-backend: `claude_cli` (free) or `gemini` |
+| **CLI** | Done | `just research <url> "question"` |
+| **Justfile** | Done | 15 recipes for test/run/install |
+| **Tests** | Done | 24 tests across 7 test files |
+
+### Configuration (`.env`)
+
+```bash
+LLM_BACKEND=auto          # "auto", "gemini", or "claude_cli"
+GOOGLE_API_KEY=            # only for gemini backend
+PLAYWRIGHT_HEADLESS=true   # "false" to see the browser
+```
+
+### What's Remaining (for hackathon)
+
+| Feature | Effort | Impact | Notes |
+|---|---|---|---|
+| **Query planner** | ~30 min | High | Auto-decompose question into sub-queries + URLs |
+| **Dashboard** | ~30 min | High | SSE + HTML live pipeline visualization (differentiator) |
+| **Metrics output** | ~15 min | Medium | Latency, success rate, retry counts per job |
+| **Bright Data plugin** | ~15 min | Medium | Swap in when they hand out creds |
+| **Session/geo controls** | ~15 min | Medium | Proxy zone pinning via Bright Data |
+| **Quality gate** | ~20 min | Medium | Semantic content validation beyond bot walls |
+
+### Production Failure Modes Coverage
+
+| Failure Mode | Status | How |
+|---|---|---|
+| JS-heavy pages | Covered | Playwright Tier 2 fallback |
+| Bot walls / verification pages | Covered | Pattern detection → escalate to Playwright |
+| Rate limiting (403/429) | Covered | Detect + escalate + exponential backoff |
+| Blocks at volume | Covered | Bounded semaphore (max 3 concurrent) |
+| Bad retry behavior | Covered | Bounded retries, exponential backoff, budget limit |
+| Silent extraction breakage | Partial | Pydantic validates schema; semantic checks TBD |
+| No observability | Not yet | Metrics + dashboard planned |
+| Inconsistent results (geo/session) | Not yet | Needs Bright Data session/geo controls |
 
 ## Notes
 
