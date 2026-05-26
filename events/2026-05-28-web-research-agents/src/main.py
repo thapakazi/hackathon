@@ -93,3 +93,19 @@ async def retry_with_backoff(fn, max_retries: int = 3, base_delay: float = 2.0):
                 logger.warning(f"[retry] Attempt {attempt + 1} failed: {e}. Retrying in {delay}s...")
                 await asyncio.sleep(delay)
     raise last_exception
+
+
+async def batch_fetch(urls: list[str], max_concurrent: int = 3) -> list[FetchResult]:
+    """Fetch multiple URLs with bounded concurrency.
+
+    Uses asyncio.Semaphore to limit concurrent requests, preventing
+    thundering herd issues at volume.
+    """
+    semaphore = asyncio.Semaphore(max_concurrent)
+
+    async def _limited_fetch(url: str) -> FetchResult:
+        async with semaphore:
+            return await fetch_page_content(url)
+
+    tasks = [_limited_fetch(url) for url in urls]
+    return await asyncio.gather(*tasks)
