@@ -4,8 +4,10 @@ Accepts a company research question + URL, fetches page content,
 extracts structured data via LLM, returns schema-validated JSON with citations.
 """
 import asyncio
+import json
 import logging
 import os
+import subprocess
 from dataclasses import dataclass
 
 import httpx
@@ -149,12 +151,22 @@ Rules:
 - Every fact must be backed by a snippet from the source.
 - If a field cannot be determined from the content, use "Unknown" for strings or an empty list for arrays."""
 
+# LLM backend: "claude_cli" (free, uses claude code CLI), "gemini" (needs GOOGLE_API_KEY)
+# Auto-detects: uses gemini if GOOGLE_API_KEY is set, otherwise claude_cli
+LLM_BACKEND = os.getenv("LLM_BACKEND", "auto")
 
-async def _call_llm(prompt: str) -> ResearchResult:
-    """Call Google Gemini with structured output to extract research data.
 
-    Uses google-genai SDK with Pydantic response schema.
-    """
+def _get_llm_backend() -> str:
+    """Determine which LLM backend to use."""
+    if LLM_BACKEND != "auto":
+        return LLM_BACKEND
+    if os.getenv("GOOGLE_API_KEY"):
+        return "gemini"
+    return "claude_cli"
+
+
+async def _call_llm_gemini(prompt: str) -> ResearchResult:
+    """Call Google Gemini with structured output."""
     from google import genai
 
     client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
@@ -168,6 +180,52 @@ async def _call_llm(prompt: str) -> ResearchResult:
         },
     )
     return ResearchResult.model_validate_json(response.text)
+
+
+async def _call_llm_claude_cli(prompt: str) -> ResearchResult:
+    """Call Claude via the claude CLI (free with Claude Code subscription).
+
+    Shells out to `claude -p` with a prompt that asks for JSON output.
+    """
+    schema_hint = json.dumps(ResearchResult.model_json_schema(), indent=2)
+    full_prompt = (
+        f"{SYSTEM_PROMPT}\n\n"
+        f"Respond ONLY with valid JSON matching this exact schema (no markdown, no explanation):\n"
+        f"{schema_hint}\n\n"
+        f"{prompt}"
+    )
+
+    logger.info("[llm] Using claude CLI backend")
+    proc = await asyncio.create_subprocess_exec(
+        "claude", "-p", full_prompt,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    stdout, stderr = await proc.communicate()
+
+    if proc.returncode != 0:
+        raise RuntimeError(f"claude CLI failed (exit {proc.returncode}): {stderr.decode()}")
+
+    raw = stdout.decode().strip()
+    # Strip markdown fences if claude wraps the response
+    if raw.startswith("```"):
+        lines = raw.split("\n")
+        raw = "\n".join(lines[1:-1]) if lines[-1].strip() == "```" else "\n".join(lines[1:])
+
+    return ResearchResult.model_validate_json(raw)
+
+
+async def _call_llm(prompt: str) -> ResearchResult:
+    """Route to the configured LLM backend."""
+    backend = _get_llm_backend()
+    logger.info(f"[llm] Backend: {backend}")
+
+    if backend == "gemini":
+        return await _call_llm_gemini(prompt)
+    elif backend == "claude_cli":
+        return await _call_llm_claude_cli(prompt)
+    else:
+        raise ValueError(f"Unknown LLM_BACKEND: {backend}. Use 'gemini', 'claude_cli', or 'auto'.")
 
 
 async def extract_research(html_content: str, source_url: str, question: str) -> ResearchResult:
