@@ -71,3 +71,11 @@ install-browser-use:
 install-all:
     uv pip install -e ".[dev,all]"
     uv run playwright install chromium
+
+# Start the dashboard server
+serve port="8000":
+    uv run uvicorn src.server:app --reload --port {{port}}
+
+# Open dashboard in browser and start server
+dashboard port="8000":
+    open http://localhost:{{port}} && uv run uvicorn src.server:app --reload --port {{port}}
