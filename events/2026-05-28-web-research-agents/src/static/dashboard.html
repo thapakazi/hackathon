@@ -164,6 +164,14 @@ async function fetchJobResult(jobId) {
   }
 }
 
+function rerunJob(jobId) {
+  const job = jobsCache[jobId];
+  if (!job) return;
+  document.getElementById('url-input').value = job.url;
+  document.getElementById('question-input').value = job.question;
+  submitResearch();
+}
+
 function selectJob(jobId) {
   activeJobId = jobId;
   const job = jobsCache[jobId];
@@ -214,9 +222,15 @@ function renderJob(job) {
       + '<div class="result-json">' + JSON.stringify(job.result, null, 2) + '</div>';
   }
 
+  let rerunHtml = '';
+  if (job.status !== 'running') {
+    rerunHtml = '<div style="margin-top:12px"><button onclick="rerunJob(\'' + job.job_id + '\')" style="padding:6px 14px;background:#238636;border:1px solid #2ea043;border-radius:6px;color:#fff;font-size:12px;cursor:pointer;">\u27F3 Re-run</button></div>';
+  }
+
   content.innerHTML = '<div class="job-title">' + domain + ' &mdash; "' + job.question + '"</div>'
     + stepsHtml
-    + resultHtml;
+    + resultHtml
+    + rerunHtml;
 }
 
 // Load from localStorage first, then merge server state
