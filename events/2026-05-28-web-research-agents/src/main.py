@@ -3,6 +3,7 @@ Web Research Agent PoC
 Accepts a company research question + URL, fetches page content,
 extracts structured data via LLM, returns schema-validated JSON with citations.
 """
+import asyncio
 import logging
 from dataclasses import dataclass
 
@@ -73,3 +74,22 @@ async def fetch_page_content(url: str) -> FetchResult:
     # Tier 2: heavy path fallback
     content = await fetch_with_unblocker(url)
     return FetchResult(content=content, method="unblocker", success=True)
+
+
+async def retry_with_backoff(fn, max_retries: int = 3, base_delay: float = 2.0):
+    """Retry an async callable with exponential backoff.
+
+    Calls fn() up to max_retries times. Waits base_delay * 2^attempt seconds
+    between retries. Raises the last exception if all attempts fail.
+    """
+    last_exception = None
+    for attempt in range(max_retries):
+        try:
+            return await fn()
+        except Exception as e:
+            last_exception = e
+            if attempt < max_retries - 1:
+                delay = base_delay * (2 ** attempt)
+                logger.warning(f"[retry] Attempt {attempt + 1} failed: {e}. Retrying in {delay}s...")
+                await asyncio.sleep(delay)
+    raise last_exception
