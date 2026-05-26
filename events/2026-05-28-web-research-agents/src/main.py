@@ -5,10 +5,14 @@ extracts structured data via LLM, returns schema-validated JSON with citations.
 """
 import asyncio
 import logging
+import os
 from dataclasses import dataclass
 
 import httpx
+from dotenv import load_dotenv
 from pydantic import BaseModel
+
+load_dotenv()
 
 logger = logging.getLogger(__name__)
 
@@ -109,3 +113,45 @@ async def batch_fetch(urls: list[str], max_concurrent: int = 3) -> list[FetchRes
 
     tasks = [_limited_fetch(url) for url in urls]
     return await asyncio.gather(*tasks)
+
+
+SYSTEM_PROMPT = """You are a research analyst. Extract structured company data from the provided web page content.
+Rules:
+- Only use information visible in the provided text. Do not infer or hallucinate.
+- Every fact must be backed by a snippet from the source.
+- If a field cannot be determined from the content, use "Unknown" for strings or an empty list for arrays."""
+
+
+async def _call_llm(prompt: str) -> ResearchResult:
+    """Call Google Gemini with structured output to extract research data.
+
+    Uses google-genai SDK with Pydantic response schema.
+    """
+    from google import genai
+
+    client = genai.Client(api_key=os.getenv("GOOGLE_API_KEY"))
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=prompt,
+        config={
+            "response_mime_type": "application/json",
+            "response_schema": ResearchResult,
+            "system_instruction": SYSTEM_PROMPT,
+        },
+    )
+    return ResearchResult.model_validate_json(response.text)
+
+
+async def extract_research(html_content: str, source_url: str, question: str) -> ResearchResult:
+    """Extract structured research data from HTML using LLM.
+
+    Sends page content + question to the model, receives schema-validated output.
+    """
+    prompt = (
+        f"Research question: {question}\n\n"
+        f"Source URL: {source_url}\n\n"
+        f"Page content:\n{html_content[:15000]}\n\n"  # truncate to avoid token limits
+        f"Extract the company research data from the above content. "
+        f"Set source_url in citations to: {source_url}"
+    )
+    return await _call_llm(prompt)
