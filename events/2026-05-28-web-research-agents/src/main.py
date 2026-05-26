@@ -20,6 +20,26 @@ logger = logging.getLogger(__name__)
 
 MIN_CONTENT_LENGTH = 200
 
+# Patterns that indicate a bot wall / verification page despite HTTP 200
+BOT_WALL_PATTERNS = [
+    "please wait",
+    "checking your browser",
+    "verify you are human",
+    "just a moment",
+    "enable javascript",
+    "captcha",
+    "cloudflare",
+    "access denied",
+    "bot detection",
+    "please verify",
+]
+
+
+def _is_bot_wall(html: str) -> bool:
+    """Detect fake 200 responses that are actually bot verification pages."""
+    lower = html.lower()
+    return any(pattern in lower for pattern in BOT_WALL_PATTERNS)
+
 
 class Citation(BaseModel):
     source_url: str
@@ -36,29 +56,63 @@ class ResearchResult(BaseModel):
 @dataclass
 class FetchResult:
     content: str
-    method: str  # "fast_path" or "unblocker"
+    method: str  # "fast_path", "playwright", or "browser_use"
     success: bool
 
 
-async def fetch_with_unblocker(url: str) -> str:
-    """Fetch page content using browser-use AI agent for JS-heavy pages.
+async def fetch_with_playwright(url: str) -> str:
+    """Tier 2: Render JS-heavy pages with Playwright. No LLM needed, free.
 
-    Falls back to mock content if browser-use is not installed.
-    Requires GOOGLE_API_KEY env var for the LLM that drives the browser.
+    Launches headless Chromium, waits for page to render, returns full HTML.
+    """
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError:
+        logger.warning("[playwright] Not installed. Install with: uv pip install playwright && playwright install chromium")
+        return ""
+
+    headless = os.getenv("PLAYWRIGHT_HEADLESS", "true").lower() != "false"
+    logger.info(f"[playwright] Rendering {url} via Chromium (headless={headless})")
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=headless)
+            page = await browser.new_page(
+                user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            )
+            await page.goto(url, wait_until="networkidle", timeout=30000)
+            content = await page.content()
+            await browser.close()
+
+        if len(content) >= MIN_CONTENT_LENGTH:
+            logger.info(f"[playwright] Got {len(content)} chars from {url}")
+            return content
+        else:
+            logger.warning(f"[playwright] Content too short ({len(content)} chars) from {url}")
+            return ""
+
+    except Exception as e:
+        logger.error(f"[playwright] Failed for {url}: {e}")
+        return ""
+
+
+async def fetch_with_browser_use(url: str) -> str:
+    """Tier 3: AI-driven browser agent for complex navigation (consent walls, multi-step).
+
+    Requires an LLM API key (GOOGLE_API_KEY or ANTHROPIC_API_KEY).
+    Use when Playwright can't handle the page (login flows, consent clicks, etc).
     """
     try:
         from browser_use import Agent, Browser
         from langchain_google_genai import ChatGoogleGenerativeAI
     except ImportError:
-        logger.warning("[unblocker] browser-use not installed, returning mock content. Install with: uv pip install -e '.[browser]'")
-        return (
-            f"<html><body><h1>Mock Unblocker Result</h1>"
-            f"<p>This is simulated content for {url}. "
-            f"Install browser-use for real browser fallback.</p>"
-            f"</body></html>"
-        )
+        logger.warning("[browser-use] Not installed. Install with: uv pip install -e '.[browser]'")
+        return ""
 
-    logger.info(f"[unblocker] Fetching {url} via browser-use agent")
+    if not os.getenv("GOOGLE_API_KEY"):
+        logger.warning("[browser-use] No GOOGLE_API_KEY set, skipping browser-use")
+        return ""
+
+    logger.info(f"[browser-use] Fetching {url} via AI browser agent")
     try:
         browser = Browser()
         llm = ChatGoogleGenerativeAI(model="gemini-2.0-flash")
@@ -72,20 +126,25 @@ async def fetch_with_unblocker(url: str) -> str:
 
         content = result.final_result() if result.final_result() else ""
         if content:
-            logger.info(f"[unblocker] Successfully extracted {len(content)} chars from {url}")
+            logger.info(f"[browser-use] Got {len(content)} chars from {url}")
             return f"<html><body>{content}</body></html>"
         else:
-            logger.warning(f"[unblocker] browser-use returned empty content for {url}")
-            return f"<html><body><p>No content extracted from {url}</p></body></html>"
+            logger.warning(f"[browser-use] Empty content for {url}")
+            return ""
 
     except Exception as e:
-        logger.error(f"[unblocker] browser-use failed for {url}: {e}")
-        return f"<html><body><p>Browser fetch failed for {url}: {e}</p></body></html>"
+        logger.error(f"[browser-use] Failed for {url}: {e}")
+        return ""
 
 
 async def fetch_page_content(url: str) -> FetchResult:
-    """Two-tier fetcher: fast httpx path, fallback to unblocker on failure."""
-    # Tier 1: fast path
+    """Three-tier fetcher: httpx → Playwright → browser-use.
+
+    Tier 1 (fast): httpx for static/server-rendered pages
+    Tier 2 (JS rendering): Playwright headless Chromium, no LLM needed
+    Tier 3 (AI navigation): browser-use for consent walls, complex interactions
+    """
+    # Tier 1: fast httpx path
     try:
         async with httpx.AsyncClient() as client:
             resp = await client.get(
@@ -96,18 +155,31 @@ async def fetch_page_content(url: str) -> FetchResult:
             )
 
         if resp.status_code in (403, 429):
-            logger.warning(f"[fast_path] {url} returned {resp.status_code}, escalating")
+            logger.warning(f"[fast_path] {url} returned {resp.status_code}, escalating to Playwright")
         elif len(resp.text) < MIN_CONTENT_LENGTH:
-            logger.warning(f"[fast_path] {url} content too short ({len(resp.text)} chars), likely JS placeholder")
+            logger.warning(f"[fast_path] {url} content too short ({len(resp.text)} chars), escalating to Playwright")
+        elif _is_bot_wall(resp.text):
+            logger.warning(f"[fast_path] {url} returned bot wall / verification page, escalating to Playwright")
         else:
             return FetchResult(content=resp.text, method="fast_path", success=True)
 
     except httpx.HTTPError as e:
-        logger.warning(f"[fast_path] {url} HTTP error: {e}, escalating")
+        logger.warning(f"[fast_path] {url} HTTP error: {e}, escalating to Playwright")
 
-    # Tier 2: heavy path fallback
-    content = await fetch_with_unblocker(url)
-    return FetchResult(content=content, method="unblocker", success=True)
+    # Tier 2: Playwright (JS rendering, free, no LLM)
+    content = await fetch_with_playwright(url)
+    if content:
+        return FetchResult(content=content, method="playwright", success=True)
+
+    # Tier 3: browser-use (AI-driven, needs API key)
+    logger.warning(f"[playwright] Failed or empty for {url}, escalating to browser-use")
+    content = await fetch_with_browser_use(url)
+    if content:
+        return FetchResult(content=content, method="browser_use", success=True)
+
+    # All tiers exhausted
+    logger.error(f"[fetch] All tiers failed for {url}")
+    return FetchResult(content="", method="all_failed", success=False)
 
 
 async def retry_with_backoff(fn, max_retries: int = 3, base_delay: float = 2.0):
@@ -160,7 +232,8 @@ def _get_llm_backend() -> str:
     """Determine which LLM backend to use."""
     if LLM_BACKEND != "auto":
         return LLM_BACKEND
-    if os.getenv("GOOGLE_API_KEY"):
+    key = os.getenv("GOOGLE_API_KEY", "")
+    if key and not key.startswith("your-"):
         return "gemini"
     return "claude_cli"
 

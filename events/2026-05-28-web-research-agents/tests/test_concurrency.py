@@ -1,14 +1,17 @@
 import pytest
 import asyncio
 import time
-from src.main import batch_fetch
+from unittest.mock import AsyncMock, patch
+from src.main import batch_fetch, FetchResult
 
 
 @pytest.mark.asyncio
 async def test_batch_fetch_returns_all_results():
     """batch_fetch processes all URLs and returns results for each."""
-    urls = ["https://a.com", "https://b.com", "https://c.com"]
-    results = await batch_fetch(urls, max_concurrent=3)
+    mock_result = FetchResult(content="ok", method="fast_path", success=True)
+    with patch("src.main.fetch_page_content", new_callable=AsyncMock, return_value=mock_result):
+        urls = ["https://a.com", "https://b.com", "https://c.com"]
+        results = await batch_fetch(urls, max_concurrent=3)
     assert len(results) == 3
     assert all(r.success for r in results)
 

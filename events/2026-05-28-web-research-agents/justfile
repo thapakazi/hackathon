@@ -57,11 +57,17 @@ check:
 coverage:
     uv run pytest --cov=src --cov-report=term-missing
 
-# Install with browser-use support
-install-browser:
-    uv pip install -e ".[dev,browser]"
+# Install with Playwright (JS rendering, free, no LLM needed)
+install-playwright:
+    uv pip install -e ".[dev,playwright]"
+    uv run playwright install chromium
+
+# Install with browser-use (AI navigation, needs API key)
+install-browser-use:
+    uv pip install -e ".[dev,browser-use]"
     uvx browser-use install
 
-# Run the agent with browser fallback enabled
-run-browser:
-    uv run python src/main.py
+# Install everything
+install-all:
+    uv pip install -e ".[dev,all]"
+    uv run playwright install chromium
