@@ -85,8 +85,20 @@
   .open-q { background: #161b22; border-left: 2px solid #d29922; padding: 6px 10px; margin-bottom: 4px; font-size: 12px; color: #c9d1d9; }
   .tag { display: inline-block; background: #21262d; color: #8b949e; padding: 2px 8px; border-radius: 12px; font-size: 11px; margin: 2px 2px; }
 
-  /* JSON view */
+  /* JSON view (inline in tabs) */
   .result-json { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 12px; font-size: 11px; white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
+
+  /* Floating JSON bar */
+  .json-bar { position: sticky; top: 0; z-index: 10; background: #010409; border-bottom: 1px solid #30363d; display: none; }
+  .json-bar.visible { display: block; }
+  .json-bar-header { display: flex; align-items: center; padding: 6px 12px; cursor: pointer; gap: 8px; }
+  .json-bar-header:hover { background: #161b22; }
+  .json-bar-label { font-size: 11px; color: #58a6ff; font-weight: 600; }
+  .json-bar-arrow { color: #58a6ff; font-size: 10px; transition: transform 0.2s; }
+  .json-bar-arrow.open { transform: rotate(90deg); }
+  .json-bar-body { max-height: 0; overflow: hidden; transition: max-height 0.3s ease; }
+  .json-bar-body.open { max-height: 50vh; overflow-y: auto; }
+  .json-bar-body .result-json { border-radius: 0; border-left: 0; border-right: 0; margin: 0; }
 </style>
 </head>
 <body>
@@ -110,8 +122,20 @@
       </div>
     </div>
   </div>
-  <div class="content" id="content">
-    <div class="empty-state">Enter a research question to get started<br><span style="font-size:11px;margin-top:4px;display:block;">Sources are discovered automatically via SERP</span></div>
+  <div style="flex:1;overflow-y:auto;position:relative;">
+    <div class="json-bar" id="json-bar">
+      <div class="json-bar-header" onclick="toggleJsonBar()">
+        <span class="json-bar-arrow" id="json-bar-arrow">&#9654;</span>
+        <span class="json-bar-label">Raw JSON Output</span>
+        <button onclick="event.stopPropagation();copyActiveJson()" id="json-bar-copy" style="padding:2px 8px;background:#30363d;border:1px solid #484f58;border-radius:4px;color:#c9d1d9;font-size:10px;cursor:pointer;margin-left:auto;">Copy</button>
+      </div>
+      <div class="json-bar-body" id="json-bar-body">
+        <div class="result-json" id="json-bar-content"></div>
+      </div>
+    </div>
+    <div class="content" id="content">
+      <div class="empty-state">Enter a research question to get started<br><span style="font-size:11px;margin-top:4px;display:block;">Sources are discovered automatically via SERP</span></div>
+    </div>
   </div>
 </div>
 
@@ -201,6 +225,31 @@ async function fetchJobResult(jobId) {
     if (activeJobId === jobId) renderJob(jobsCache[jobId]);
     renderSidebar();
   }
+}
+
+function toggleJsonBar() {
+  document.getElementById('json-bar-body').classList.toggle('open');
+  document.getElementById('json-bar-arrow').classList.toggle('open');
+}
+
+function updateJsonBar(job) {
+  var bar = document.getElementById('json-bar');
+  if (job && job.result) {
+    document.getElementById('json-bar-content').textContent = JSON.stringify(job.result, null, 2);
+    bar.classList.add('visible');
+  } else {
+    bar.classList.remove('visible');
+  }
+}
+
+function copyActiveJson() {
+  var text = document.getElementById('json-bar-content').textContent;
+  if (!text) return;
+  navigator.clipboard.writeText(text).then(function() {
+    var btn = document.getElementById('json-bar-copy');
+    btn.textContent = 'Copied!';
+    setTimeout(function() { btn.textContent = 'Copy'; }, 1500);
+  });
 }
 
 function copyResult(jobId) {
@@ -314,14 +363,7 @@ function renderResultTabs(job) {
     report += '</div>';
   }
 
-  // Tabs
-  return '<div class="result-tabs">'
-    + '<div class="result-tab active" data-job="' + jid + '" data-tab="report" onclick="switchTab(\'' + jid + '\',\'report\')">Report</div>'
-    + '<div class="result-tab" data-job="' + jid + '" data-tab="json" onclick="switchTab(\'' + jid + '\',\'json\')">JSON</div>'
-    + '<button onclick="copyResult(\'' + jid + '\')" id="copy-btn-' + jid + '" style="padding:3px 10px;background:#30363d;border:1px solid #484f58;border-radius:4px;color:#c9d1d9;font-size:11px;cursor:pointer;margin-left:auto;">Copy JSON</button>'
-    + '</div>'
-    + '<div class="result-panel active" data-job="' + jid + '" data-tab="report">' + report + '</div>'
-    + '<div class="result-panel" data-job="' + jid + '" data-tab="json"><div class="result-json">' + JSON.stringify(r, null, 2) + '</div></div>';
+  return '<div style="margin-top:16px;border-top:1px solid #30363d;padding-top:12px">' + report + '</div>';
 }
 
 function renderJob(job) {
@@ -360,6 +402,8 @@ function renderJob(job) {
     + stepsHtml
     + resultHtml
     + rerunHtml;
+
+  updateJsonBar(job);
 }
 
 // Load from localStorage first, then merge server state
