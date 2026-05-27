@@ -49,7 +49,7 @@ async def test_extract_emits_events():
         company_name="Test",
         core_product_value="Widgets",
         target_audience=["devs"],
-        citations=[Citation(source_url="https://test.com", snippet="test")],
+        citations=[Citation(url="https://test.com", quote_or_evidence="test")],
     )
     with patch("src.main._call_llm", new_callable=AsyncMock, return_value=mock_result):
         result = await extract_research(
@@ -74,7 +74,7 @@ async def test_run_research_emits_job_events():
         company_name="Test",
         core_product_value="Widgets",
         target_audience=["devs"],
-        citations=[Citation(source_url="https://test.com", snippet="test")],
+        citations=[Citation(url="https://test.com", quote_or_evidence="test")],
     )
     with (
         patch("src.main.fetch_page_content", new_callable=AsyncMock, return_value=mock_fetch),

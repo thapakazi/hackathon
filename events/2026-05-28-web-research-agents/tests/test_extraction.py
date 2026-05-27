@@ -9,7 +9,7 @@ MOCK_LLM_RESPONSE = ResearchResult(
     core_product_value="Cloud-based widget platform",
     target_audience=["developers", "startups"],
     citations=[
-        Citation(source_url="https://acme.com/about", snippet="leading cloud widget platform")
+        Citation(url="https://acme.com/about", quote_or_evidence="leading cloud widget platform")
     ],
 )
 

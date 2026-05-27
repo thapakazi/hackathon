@@ -13,7 +13,7 @@ MOCK_EXTRACTION = ResearchResult(
     company_name="Acme Corp",
     core_product_value="Cloud widgets",
     target_audience=["developers", "CTOs"],
-    citations=[Citation(source_url="https://acme.com", snippet="cloud widgets for devs")],
+    citations=[Citation(url="https://acme.com", quote_or_evidence="cloud widgets for devs")],
 )
 
 

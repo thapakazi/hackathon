@@ -59,15 +59,39 @@ async def _emit(callback: EventCallback, step: str, status: str, detail: str = "
 
 
 class Citation(BaseModel):
-    source_url: str
-    snippet: str
+    url: str
+    title: str = ""
+    quote_or_evidence: str = ""
+    # Backward compat aliases
+    @property
+    def source_url(self) -> str:
+        return self.url
+    @property
+    def snippet(self) -> str:
+        return self.quote_or_evidence
+
+
+class ResearchClaim(BaseModel):
+    claim: str
+    confidence: str = "medium"  # low, medium, high
+    citations: list[Citation] = []
 
 
 class ResearchResult(BaseModel):
-    company_name: str
-    core_product_value: str
-    target_audience: list[str]
-    citations: list[Citation]
+    """Rich research report with claims, confidence, and open questions."""
+    question: str = ""
+    answer: str = ""
+    company_name: str = ""
+    core_product_value: str = ""
+    target_audience: list[str] = []
+    key_findings: list[ResearchClaim] = []
+    open_questions: list[str] = []
+    sources_consulted: list[Citation] = []
+    citations: list[Citation] = []  # backward compat
+
+
+# Alias for clarity in new code
+ResearchReport = ResearchResult
 
 
 @dataclass
@@ -249,11 +273,14 @@ async def batch_fetch(urls: list[str], max_concurrent: int = 3) -> list[FetchRes
     return await asyncio.gather(*tasks)
 
 
-SYSTEM_PROMPT = """You are a research analyst. Extract structured company data from the provided web page content.
+SYSTEM_PROMPT = """You are a production-minded web research analyst.
 Rules:
-- Only use information visible in the provided text. Do not infer or hallucinate.
-- Every fact must be backed by a snippet from the source.
-- If a field cannot be determined from the content, use "Unknown" for strings or an empty list for arrays."""
+- Answer the research question using only facts from the provided page content.
+- Every claim must cite a source URL and a short evidence quote.
+- Assign confidence (low/medium/high) to each finding based on source quality.
+- List open questions for things that are unclear or contradictory.
+- If a field cannot be determined, use "Unknown" for strings or empty lists for arrays.
+- Keep the report compact and useful."""
 
 # LLM backend: "openai", "gemini", "claude_cli", or "auto"
 # Auto-detects: openai if OPENAI_API_KEY set, gemini if GOOGLE_API_KEY set, otherwise claude_cli
