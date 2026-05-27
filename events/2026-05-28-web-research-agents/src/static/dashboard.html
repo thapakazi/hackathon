@@ -164,6 +164,16 @@ async function fetchJobResult(jobId) {
   }
 }
 
+function copyResult(jobId) {
+  const job = jobsCache[jobId];
+  if (!job || !job.result) return;
+  const text = JSON.stringify(job.result, null, 2);
+  navigator.clipboard.writeText(text).then(function() {
+    const btn = document.getElementById('copy-btn-' + jobId);
+    if (btn) { btn.textContent = 'Copied!'; setTimeout(function() { btn.textContent = 'Copy JSON'; }, 1500); }
+  });
+}
+
 function rerunJob(jobId) {
   const job = jobsCache[jobId];
   if (!job) return;
@@ -231,7 +241,10 @@ function renderJob(job) {
 
   let resultHtml = '';
   if (job.result) {
-    resultHtml = '<div class="result-toggle" onclick="this.nextElementSibling.classList.toggle(\'open\')">\u25B6 Result JSON</div>'
+    resultHtml = '<div style="display:flex;align-items:center;gap:8px;margin-top:16px">'
+      + '<div class="result-toggle" onclick="this.parentElement.nextElementSibling.classList.toggle(\'open\')">\u25B6 Result JSON</div>'
+      + '<button onclick="copyResult(\'' + job.job_id + '\')" id="copy-btn-' + job.job_id + '" style="padding:3px 10px;background:#30363d;border:1px solid #484f58;border-radius:4px;color:#c9d1d9;font-size:11px;cursor:pointer;">Copy JSON</button>'
+      + '</div>'
       + '<div class="result-json">' + JSON.stringify(job.result, null, 2) + '</div>';
   }
 
