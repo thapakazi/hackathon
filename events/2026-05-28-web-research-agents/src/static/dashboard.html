@@ -57,10 +57,36 @@
   .step-detail { flex: 1; color: #8b949e; }
   .step-time { color: #8b949e; margin-left: 8px; }
 
-  /* Result */
-  .result-toggle { color: #58a6ff; cursor: pointer; margin-top: 16px; font-size: 13px; user-select: none; }
-  .result-json { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 12px; margin-top: 8px; font-size: 11px; white-space: pre-wrap; word-break: break-word; overflow-x: auto; display: none; }
-  .result-json.open { display: block; }
+  /* Result tabs */
+  .result-tabs { display: flex; gap: 0; margin-top: 16px; border-bottom: 1px solid #30363d; }
+  .result-tab { padding: 6px 14px; color: #8b949e; cursor: pointer; font-size: 12px; border-bottom: 2px solid transparent; }
+  .result-tab:hover { color: #c9d1d9; }
+  .result-tab.active { color: #58a6ff; border-bottom-color: #58a6ff; }
+  .result-panel { display: none; margin-top: 12px; }
+  .result-panel.active { display: block; }
+
+  /* Report view */
+  .report-answer { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 12px; margin-bottom: 12px; font-size: 13px; line-height: 1.5; }
+  .report-section { margin-bottom: 14px; }
+  .report-section-title { font-size: 11px; color: #8b949e; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+  .finding { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 10px; margin-bottom: 6px; font-size: 12px; }
+  .finding-claim { margin-bottom: 4px; }
+  .badge { display: inline-block; padding: 1px 6px; border-radius: 10px; font-size: 10px; font-weight: 600; margin-left: 6px; }
+  .badge-high { background: #0d1b12; color: #3fb950; border: 1px solid #238636; }
+  .badge-medium { background: #1c1a0e; color: #d29922; border: 1px solid #9e6a03; }
+  .badge-low { background: #1b0d0d; color: #f85149; border: 1px solid #da3633; }
+  .finding-cite { color: #8b949e; font-size: 11px; margin-top: 4px; }
+  .finding-cite a { color: #58a6ff; text-decoration: none; }
+  .finding-cite a:hover { text-decoration: underline; }
+  .finding-quote { color: #8b949e; font-style: italic; font-size: 11px; margin-top: 2px; }
+  .source-item { font-size: 12px; margin-bottom: 4px; }
+  .source-item a { color: #58a6ff; text-decoration: none; }
+  .source-item a:hover { text-decoration: underline; }
+  .open-q { background: #161b22; border-left: 2px solid #d29922; padding: 6px 10px; margin-bottom: 4px; font-size: 12px; color: #c9d1d9; }
+  .tag { display: inline-block; background: #21262d; color: #8b949e; padding: 2px 8px; border-radius: 12px; font-size: 11px; margin: 2px 2px; }
+
+  /* JSON view */
+  .result-json { background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 12px; font-size: 11px; white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
 </style>
 </head>
 <body>
@@ -231,6 +257,73 @@ const STEP_LABELS = {
   'job': 'Job',
 };
 
+function switchTab(jobId, tab) {
+  document.querySelectorAll('.result-tab[data-job="' + jobId + '"]').forEach(function(t) {
+    t.classList.toggle('active', t.dataset.tab === tab);
+  });
+  document.querySelectorAll('.result-panel[data-job="' + jobId + '"]').forEach(function(p) {
+    p.classList.toggle('active', p.dataset.tab === tab);
+  });
+}
+
+function renderResultTabs(job) {
+  var r = job.result;
+  var jid = job.job_id;
+
+  // Report view
+  var report = '<div class="report-section"><div class="report-answer">' + (r.answer || r.core_product_value || '') + '</div></div>';
+
+  // Target audience tags
+  if (r.target_audience && r.target_audience.length) {
+    report += '<div class="report-section"><div class="report-section-title">Target Audience</div>';
+    r.target_audience.forEach(function(a) { report += '<span class="tag">' + a + '</span>'; });
+    report += '</div>';
+  }
+
+  // Key findings
+  if (r.key_findings && r.key_findings.length) {
+    report += '<div class="report-section"><div class="report-section-title">Key Findings</div>';
+    r.key_findings.forEach(function(f) {
+      var badgeCls = 'badge-' + (f.confidence || 'medium');
+      report += '<div class="finding">';
+      report += '<div class="finding-claim">' + f.claim + '<span class="badge ' + badgeCls + '">' + (f.confidence || 'medium') + '</span></div>';
+      (f.citations || []).forEach(function(c) {
+        report += '<div class="finding-cite"><a href="' + c.url + '" target="_blank">' + (c.title || c.url) + '</a></div>';
+        if (c.quote_or_evidence) report += '<div class="finding-quote">"' + c.quote_or_evidence + '"</div>';
+      });
+      report += '</div>';
+    });
+    report += '</div>';
+  }
+
+  // Sources consulted
+  if (r.sources_consulted && r.sources_consulted.length) {
+    report += '<div class="report-section"><div class="report-section-title">Sources (' + r.sources_consulted.length + ')</div>';
+    r.sources_consulted.forEach(function(s) {
+      report += '<div class="source-item"><a href="' + s.url + '" target="_blank">' + (s.title || s.url) + '</a></div>';
+    });
+    report += '</div>';
+  }
+
+  // Open questions
+  if (r.open_questions && r.open_questions.length) {
+    report += '<div class="report-section"><div class="report-section-title">Open Questions</div>';
+    r.open_questions.forEach(function(q) {
+      report += '<div class="open-q">' + q + '</div>';
+    });
+    report += '</div>';
+  }
+
+  // Tabs
+  return '<div class="result-tabs">'
+    + '<div class="result-tab active" data-job="' + jid + '" data-tab="report" onclick="switchTab(\'' + jid + '\',\'report\')">Report</div>'
+    + '<div class="result-tab" data-job="' + jid + '" data-tab="json" onclick="switchTab(\'' + jid + '\',\'json\')">JSON</div>'
+    + '<button onclick="copyResult(\'' + jid + '\')" id="copy-btn-' + jid + '" style="padding:3px 10px;background:#30363d;border:1px solid #484f58;border-radius:4px;color:#c9d1d9;font-size:11px;cursor:pointer;margin-left:auto;">Copy JSON</button>'
+    + '</div>'
+    + '<div class="result-panel active" data-job="' + jid + '" data-tab="report">' + report + '</div>'
+    + '<div class="result-panel" data-job="' + jid + '" data-tab="json"><div class="result-json">' + JSON.stringify(r, null, 2) + '</div></div>';
+}
+
 function renderJob(job) {
   const content = document.getElementById('content');
   const domain = job.url ? job.url.replace(/^https?:\/\//, '').split('/')[0] : 'SERP discovery';
@@ -255,11 +348,7 @@ function renderJob(job) {
 
   let resultHtml = '';
   if (job.result) {
-    resultHtml = '<div style="display:flex;align-items:center;gap:8px;margin-top:16px">'
-      + '<div class="result-toggle" onclick="this.parentElement.nextElementSibling.classList.toggle(\'open\')">\u25B6 Result JSON</div>'
-      + '<button onclick="copyResult(\'' + job.job_id + '\')" id="copy-btn-' + job.job_id + '" style="padding:3px 10px;background:#30363d;border:1px solid #484f58;border-radius:4px;color:#c9d1d9;font-size:11px;cursor:pointer;">Copy JSON</button>'
-      + '</div>'
-      + '<div class="result-json">' + JSON.stringify(job.result, null, 2) + '</div>';
+    resultHtml = renderResultTabs(job);
   }
 
   let rerunHtml = '';
