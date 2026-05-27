@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from src.main import run_research
+from src.main import run_research, _call_llm_claude_cli, _get_llm_backend, ResearchResult
 
 app = FastAPI(title="Research Agent Dashboard")
 
@@ -108,6 +108,57 @@ async def stream_events(job_id: str):
             yield {"event": "step", "data": json.dumps(event)}
 
     return EventSourceResponse(event_generator())
+
+
+# --- Chat with results ---
+
+class ChatRequest(BaseModel):
+    message: str
+    job_id: str
+
+
+@app.post("/api/chat")
+async def chat_with_result(req: ChatRequest):
+    """Ask a follow-up question about a job's research results."""
+    job = jobs.get(req.job_id)
+    if not job or not job.result:
+        return {"error": "No results to chat about"}
+
+    result_json = json.dumps(job.result, indent=2)
+    prompt = (
+        f"You are a helpful research assistant. The user is asking about research results.\n\n"
+        f"Research results:\n{result_json}\n\n"
+        f"User question: {req.message}\n\n"
+        f"Answer based on the research results above. Be concise and specific. "
+        f"If the answer isn't in the results, say so."
+    )
+
+    backend = _get_llm_backend()
+    try:
+        if backend == "openai":
+            from openai import AsyncOpenAI
+            import os
+            client = AsyncOpenAI()
+            response = await client.responses.create(
+                model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
+                instructions="You are a concise research assistant. Answer based on provided research data.",
+                input=prompt,
+            )
+            return {"reply": response.output_text}
+        else:
+            # Claude CLI fallback
+            import asyncio, subprocess
+            proc = await asyncio.create_subprocess_exec(
+                "claude", "-p", prompt,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            stdout, stderr = await proc.communicate()
+            if proc.returncode != 0:
+                return {"error": f"LLM failed: {stderr.decode()[:200]}"}
+            return {"reply": stdout.decode().strip()}
+    except Exception as e:
+        return {"error": str(e)}
 
 
 # --- Background job runner ---
