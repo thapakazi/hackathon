@@ -27,12 +27,18 @@
   .main-header { padding: 16px; border-bottom: 1px solid #30363d; font-size: 14px; font-weight: 600; }
 
   /* Form */
-  .form { display: flex; gap: 8px; padding: 16px; border-bottom: 1px solid #30363d; }
+  .form { padding: 16px; border-bottom: 1px solid #30363d; }
+  .form-row { display: flex; gap: 8px; }
   .form input { flex: 1; padding: 8px 12px; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; color: #c9d1d9; font-size: 13px; }
   .form input:focus { outline: none; border-color: #58a6ff; }
   .form button { padding: 8px 20px; background: #238636; border: 1px solid #2ea043; border-radius: 6px; color: #fff; font-size: 13px; cursor: pointer; white-space: nowrap; }
   .form button:hover { background: #2ea043; }
   .form button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .advanced { margin-top: 8px; }
+  .advanced-toggle { color: #8b949e; font-size: 11px; cursor: pointer; user-select: none; }
+  .advanced-toggle:hover { color: #c9d1d9; }
+  .advanced-body { display: none; margin-top: 6px; }
+  .advanced-body.open { display: block; }
 
   /* Content */
   .content { flex: 1; overflow-y: auto; padding: 16px; }
@@ -67,12 +73,19 @@
 <div class="main">
   <div class="main-header">Research Agent Dashboard</div>
   <div class="form">
-    <input type="text" id="url-input" placeholder="https://stripe.com (optional — SERP discovers URLs)">
-    <input type="text" id="question-input" placeholder="What is Stripe's pricing strategy?" value="What is this company's core product and who is their target audience?">
-    <button id="submit-btn" onclick="submitResearch()">Research</button>
+    <div class="form-row">
+      <input type="text" id="question-input" placeholder="What is Stripe's pricing strategy?" value="">
+      <button id="submit-btn" onclick="submitResearch()">Research</button>
+    </div>
+    <div class="advanced">
+      <span class="advanced-toggle" onclick="this.nextElementSibling.classList.toggle('open')">&#9662; Advanced options</span>
+      <div class="advanced-body">
+        <input type="text" id="url-input" placeholder="Specific URL (optional — leave empty for SERP auto-discovery)" style="width:100%;margin-top:4px;">
+      </div>
+    </div>
   </div>
   <div class="content" id="content">
-    <div class="empty-state">Enter a question to start researching<br><span style="font-size:11px;margin-top:4px;display:block;">URL is optional — Bright Data SERP will discover sources automatically</span></div>
+    <div class="empty-state">Enter a research question to get started<br><span style="font-size:11px;margin-top:4px;display:block;">Sources are discovered automatically via SERP</span></div>
   </div>
 </div>
 
