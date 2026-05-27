@@ -33,8 +33,8 @@ async def test_run_research_single_url():
 
 
 @pytest.mark.asyncio
-async def test_run_research_multiple_urls():
-    """Pipeline handles batch of URLs with concurrency."""
+async def test_run_research_multiple_urls_merges():
+    """Multiple URLs merge into one unified report."""
     with (
         patch("src.main.fetch_page_content", new_callable=AsyncMock, return_value=MOCK_FETCH),
         patch("src.main.extract_research", new_callable=AsyncMock, return_value=MOCK_EXTRACTION),
@@ -43,7 +43,9 @@ async def test_run_research_multiple_urls():
             question="What does Acme do?",
             urls=["https://a.com", "https://b.com", "https://c.com"],
         )
-    assert len(results) == 3
+    assert len(results) == 1  # merged into one
+    assert results[0].company_name == "Acme Corp"
+    assert results[0].question == "What does Acme do?"
 
 
 @pytest.mark.asyncio

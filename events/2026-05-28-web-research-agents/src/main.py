@@ -436,6 +436,57 @@ async def extract_research(html_content: str, source_url: str, question: str, ev
     return result
 
 
+def _merge_results(question: str, results: list[ResearchResult]) -> ResearchResult:
+    """Merge multiple per-URL results into one unified report."""
+    all_findings = []
+    all_sources = []
+    all_citations = []
+    all_open_questions = []
+    all_audiences = []
+    seen_claims = set()
+    seen_sources = set()
+    seen_questions = set()
+
+    # Pick best answer and company info from the result with most findings
+    best = max(results, key=lambda r: len(r.key_findings))
+
+    for r in results:
+        for f in r.key_findings:
+            if f.claim not in seen_claims:
+                seen_claims.add(f.claim)
+                all_findings.append(f)
+        for s in r.sources_consulted:
+            if s.url not in seen_sources:
+                seen_sources.add(s.url)
+                all_sources.append(s)
+        for c in r.citations:
+            if c.url not in seen_sources:
+                seen_sources.add(c.url)
+                all_citations.append(c)
+            elif c not in all_citations:
+                all_citations.append(c)
+        for q in r.open_questions:
+            if q not in seen_questions:
+                seen_questions.add(q)
+                all_open_questions.append(q)
+        for a in r.target_audience:
+            if a.lower() not in {x.lower() for x in all_audiences}:
+                all_audiences.append(a)
+
+    # Rebuild via dicts to avoid cross-reload class identity issues
+    return ResearchResult.model_validate({
+        "question": question,
+        "answer": best.answer or results[0].answer,
+        "company_name": best.company_name or results[0].company_name,
+        "core_product_value": best.core_product_value or results[0].core_product_value,
+        "target_audience": all_audiences,
+        "key_findings": [f.model_dump() for f in all_findings],
+        "open_questions": all_open_questions,
+        "sources_consulted": [s.model_dump() for s in all_sources],
+        "citations": [c.model_dump() for c in all_citations],
+    })
+
+
 async def discover_urls(question: str, max_results: int = 3, event_callback: EventCallback = None) -> list[str]:
     """Use Bright Data SERP to discover URLs for a research question."""
     from src.brightdata import is_configured, serp_search
@@ -505,7 +556,16 @@ async def run_research(question: str, urls: list[str] | None = None, max_concurr
 
     tasks = [_process_url(url) for url in urls]
     raw_results = await asyncio.gather(*tasks)
-    results = [r for r in raw_results if r is not None]
+    per_url_results = [r for r in raw_results if r is not None]
+
+    # Merge multiple per-URL results into one unified report
+    if len(per_url_results) > 1:
+        await _emit(event_callback, "merge", "started", f"merging {len(per_url_results)} results")
+        merged = _merge_results(question, per_url_results)
+        await _emit(event_callback, "merge", "success", f"{len(merged.key_findings)} findings, {len(merged.sources_consulted)} sources")
+        results = [merged]
+    else:
+        results = per_url_results
 
     elapsed = (time.time() - job_t0) * 1000
     status = "completed" if results else "failed"
