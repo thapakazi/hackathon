@@ -45,6 +45,10 @@ run:
 research url question="What is this company's core product and who is their target audience?":
     uv run python -m src.cli "{{url}}" -q "{{question}}"
 
+# Run research with just a question (uses Bright Data SERP for URL discovery)
+ask question:
+    uv run python -m src.cli -q "{{question}}"
+
 # Install all dependencies
 install:
     uv pip install -e ".[dev]"

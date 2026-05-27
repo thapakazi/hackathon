@@ -178,8 +178,30 @@ async def fetch_with_browser_use(url: str) -> str:
         return ""
 
 
+async def fetch_with_brightdata(url: str) -> str:
+    """Fetch via Bright Data Web Unlocker. Returns clean markdown, bypasses CAPTCHAs/blocks."""
+    from src.brightdata import is_configured, unlock_url
+
+    if not is_configured():
+        logger.debug("[brightdata] Not configured, skipping")
+        return ""
+
+    logger.info(f"[brightdata] Unlocking {url}")
+    try:
+        result = await unlock_url(url)
+        content = result.get("content", "")
+        if content and len(content) >= MIN_CONTENT_LENGTH:
+            logger.info(f"[brightdata] Got {len(content)} chars from {url}")
+            return content
+        logger.warning(f"[brightdata] Content too short ({len(content)} chars)")
+        return ""
+    except Exception as e:
+        logger.error(f"[brightdata] Failed for {url}: {e}")
+        return ""
+
+
 async def fetch_page_content(url: str, event_callback: EventCallback = None) -> FetchResult:
-    """Three-tier fetcher: httpx → Playwright → browser-use."""
+    """Multi-tier fetcher: httpx → Bright Data → Playwright → browser-use."""
     # Tier 1: fast httpx path
     await _emit(event_callback, "fetch_tier1", "started", f"httpx GET {url}")
     t0 = time.time()
@@ -211,6 +233,16 @@ async def fetch_page_content(url: str, event_callback: EventCallback = None) -> 
         elapsed = (time.time() - t0) * 1000
         logger.warning(f"[fast_path] {url} HTTP error: {e}, escalating to Playwright")
         await _emit(event_callback, "fetch_tier1", "escalated", f"HTTP error: {e}", elapsed)
+
+    # Tier 1b: Bright Data Web Unlocker (if configured)
+    await _emit(event_callback, "fetch_brightdata", "started", f"Web Unlocker {url}")
+    t0 = time.time()
+    content = await fetch_with_brightdata(url)
+    elapsed = (time.time() - t0) * 1000
+    if content:
+        await _emit(event_callback, "fetch_brightdata", "success", f"{len(content)} chars (markdown)", elapsed)
+        return FetchResult(content=content, method="brightdata", success=True)
+    await _emit(event_callback, "fetch_brightdata", "escalated", "not configured or failed", elapsed)
 
     # Tier 2: Playwright
     await _emit(event_callback, "fetch_tier2", "started", f"Playwright rendering {url}")
@@ -404,10 +436,45 @@ async def extract_research(html_content: str, source_url: str, question: str, ev
     return result
 
 
-async def run_research(question: str, urls: list[str], max_concurrent: int = 3, event_callback: EventCallback = None) -> list[ResearchResult]:
-    """Full research pipeline: fetch all URLs -> extract data -> return validated results."""
+async def discover_urls(question: str, max_results: int = 3, event_callback: EventCallback = None) -> list[str]:
+    """Use Bright Data SERP to discover URLs for a research question."""
+    from src.brightdata import is_configured, serp_search
+
+    if not is_configured():
+        logger.info("[discovery] Bright Data not configured, skipping SERP discovery")
+        return []
+
+    await _emit(event_callback, "serp_search", "started", f"searching: {question[:80]}")
+    t0 = time.time()
+    try:
+        results = await serp_search(question, max_results=max_results)
+        urls = [r["url"] for r in results.get("results", []) if r.get("url")]
+        elapsed = (time.time() - t0) * 1000
+        await _emit(event_callback, "serp_search", "success", f"{len(urls)} URLs found", elapsed)
+        logger.info(f"[discovery] SERP found {len(urls)} URLs: {urls}")
+        return urls
+    except Exception as e:
+        elapsed = (time.time() - t0) * 1000
+        await _emit(event_callback, "serp_search", "failed", str(e), elapsed)
+        logger.error(f"[discovery] SERP search failed: {e}")
+        return []
+
+
+async def run_research(question: str, urls: list[str] | None = None, max_concurrent: int = 3, event_callback: EventCallback = None) -> list[ResearchResult]:
+    """Full research pipeline: discover URLs (if needed) → fetch → extract → validate.
+
+    If urls is empty/None and Bright Data is configured, uses SERP to discover URLs.
+    """
     semaphore = asyncio.Semaphore(max_concurrent)
     job_t0 = time.time()
+
+    # URL discovery via SERP if no URLs provided
+    if not urls:
+        urls = await discover_urls(question, event_callback=event_callback)
+        if not urls:
+            logger.error("[pipeline] No URLs provided and SERP discovery failed/unavailable")
+            await _emit(event_callback, "job", "failed", "No URLs to research", 0)
+            return []
 
     async def _process_url(url: str) -> ResearchResult | None:
         async with semaphore:

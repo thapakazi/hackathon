@@ -11,7 +11,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
 
 def main():
     parser = argparse.ArgumentParser(description="Web Research Agent")
-    parser.add_argument("url", help="URL to research")
+    parser.add_argument("url", nargs="?", default=None, help="URL to research (optional if Bright Data SERP configured)")
     parser.add_argument(
         "-q", "--question",
         default="What is this company's core product and who is their target audience?",
@@ -19,7 +19,8 @@ def main():
     )
     args = parser.parse_args()
 
-    results = asyncio.run(run_research(args.question, [args.url]))
+    urls = [args.url] if args.url else None
+    results = asyncio.run(run_research(args.question, urls))
     for r in results:
         print(r.model_dump_json(indent=2))
     if not results:
