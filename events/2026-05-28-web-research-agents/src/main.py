@@ -180,10 +180,10 @@ async def fetch_with_browser_use(url: str) -> str:
 
 async def fetch_with_brightdata(url: str) -> str:
     """Fetch via Bright Data Web Unlocker. Returns clean markdown, bypasses CAPTCHAs/blocks."""
-    from src.brightdata import is_configured, unlock_url
+    from src.brightdata import is_unlocker_configured, unlock_url
 
-    if not is_configured():
-        logger.debug("[brightdata] Not configured, skipping")
+    if not is_unlocker_configured():
+        logger.debug("[brightdata] Unlocker not configured, skipping")
         return ""
 
     logger.info(f"[brightdata] Unlocking {url}")

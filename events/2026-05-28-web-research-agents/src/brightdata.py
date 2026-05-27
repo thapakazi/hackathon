@@ -64,10 +64,17 @@ def _unwrap_body_json(data: Any) -> Any:
 
 
 def is_configured() -> bool:
-    """Check if Bright Data env vars are set."""
+    """Check if Bright Data SERP is configured."""
     return bool(
         os.getenv("BRIGHT_DATA_API_TOKEN")
         and os.getenv("BRIGHT_DATA_SERP_ZONE")
+    )
+
+
+def is_unlocker_configured() -> bool:
+    """Check if Bright Data Web Unlocker is configured."""
+    return bool(
+        os.getenv("BRIGHT_DATA_API_TOKEN")
         and os.getenv("BRIGHT_DATA_UNLOCKER_ZONE")
     )
 
