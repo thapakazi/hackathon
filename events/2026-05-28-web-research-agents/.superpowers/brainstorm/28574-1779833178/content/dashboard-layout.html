@@ -1,0 +1,97 @@
+<h2>Dashboard Layout</h2>
+<p class="subtitle">Which layout feels right for the research agent dashboard?</p>
+
+<div class="options">
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>Single Page — GitHub Actions Style</h3>
+      <div class="mockup">
+        <div class="mockup-header">Research Agent Dashboard</div>
+        <div class="mockup-body" style="font-family: monospace; font-size: 12px; padding: 16px;">
+          <!-- Form -->
+          <div style="background: #1a1a2e; padding: 12px; border-radius: 6px; margin-bottom: 16px;">
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <input class="mock-input" placeholder="https://stripe.com" style="flex: 2;">
+              <input class="mock-input" placeholder="What is their pricing?" style="flex: 3;">
+              <button class="mock-button">Research</button>
+            </div>
+          </div>
+
+          <!-- Active Job -->
+          <div style="background: #0d1117; border: 1px solid #30363d; border-radius: 6px; margin-bottom: 12px; padding: 12px;">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+              <span style="color: #58a6ff;">▶ stripe.com — "pricing strategy"</span>
+              <span style="color: #8b949e;">3.2s</span>
+            </div>
+            <!-- Steps -->
+            <div style="margin-left: 16px;">
+              <div style="color: #3fb950; margin: 4px 0;">✓ httpx fetch — 200 OK (0.4s)</div>
+              <div style="color: #3fb950; margin: 4px 0;">✓ Bot wall check — clean</div>
+              <div style="color: #d29922; margin: 4px 0;">⟳ LLM extraction — claude_cli running...</div>
+              <div style="color: #8b949e; margin: 4px 0;">○ Schema validation — pending</div>
+            </div>
+          </div>
+
+          <!-- History -->
+          <div style="color: #8b949e; margin-top: 16px; border-top: 1px solid #30363d; padding-top: 12px;">
+            <div style="margin-bottom: 8px; font-weight: bold;">History</div>
+            <div style="margin: 4px 0; cursor: pointer;">
+              <span style="color: #3fb950;">✓</span> marphalabs.com — 4 citations — 5.1s
+            </div>
+            <div style="margin: 4px 0; cursor: pointer;">
+              <span style="color: #f85149;">✗</span> reddit.com/r/sf — bot wall, retried via playwright — 12.3s
+            </div>
+          </div>
+        </div>
+      </div>
+      <p>Everything on one page. Form at top, active job steps below, history at bottom. Expandable results.</p>
+    </div>
+  </div>
+
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>Two Panel — Sidebar History + Main View</h3>
+      <div class="mockup">
+        <div class="mockup-header">Research Agent Dashboard</div>
+        <div class="mockup-body" style="font-family: monospace; font-size: 12px; display: flex; min-height: 250px;">
+          <!-- Sidebar -->
+          <div style="width: 200px; background: #0d1117; border-right: 1px solid #30363d; padding: 12px;">
+            <div style="color: #8b949e; font-size: 11px; margin-bottom: 8px;">RUNS</div>
+            <div style="background: #161b22; padding: 8px; border-radius: 4px; margin-bottom: 4px; border-left: 2px solid #d29922;">
+              <div style="color: #d29922;">⟳ stripe.com</div>
+              <div style="color: #8b949e; font-size: 10px;">running... 3.2s</div>
+            </div>
+            <div style="padding: 8px; margin-bottom: 4px;">
+              <div style="color: #3fb950;">✓ marphalabs.com</div>
+              <div style="color: #8b949e; font-size: 10px;">5.1s · 4 citations</div>
+            </div>
+            <div style="padding: 8px;">
+              <div style="color: #f85149;">✗ reddit.com</div>
+              <div style="color: #8b949e; font-size: 10px;">12.3s · bot wall</div>
+            </div>
+          </div>
+          <!-- Main -->
+          <div style="flex: 1; padding: 16px;">
+            <div style="background: #1a1a2e; padding: 12px; border-radius: 6px; margin-bottom: 16px;">
+              <div style="display: flex; gap: 8px;">
+                <input class="mock-input" placeholder="URL" style="flex: 1;">
+                <input class="mock-input" placeholder="Question" style="flex: 2;">
+                <button class="mock-button">Go</button>
+              </div>
+            </div>
+            <div style="color: #58a6ff; margin-bottom: 8px;">stripe.com — "pricing strategy"</div>
+            <div style="margin-left: 12px;">
+              <div style="color: #3fb950; margin: 4px 0;">✓ httpx fetch (0.4s)</div>
+              <div style="color: #3fb950; margin: 4px 0;">✓ Bot wall check</div>
+              <div style="color: #d29922; margin: 4px 0;">⟳ LLM extraction...</div>
+              <div style="color: #8b949e; margin: 4px 0;">○ Validation</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p>Sidebar lists all runs. Click one to see its steps + results in the main panel. More space but more complex.</p>
+    </div>
+  </div>
+</div>

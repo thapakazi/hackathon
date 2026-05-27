@@ -465,11 +465,17 @@ async function sendChat() {
   container.appendChild(loading);
   container.scrollTop = container.scrollHeight;
 
+  // Send result data from cache (works even after server restart)
+  var resultData = null;
+  if (activeJobId && jobsCache[activeJobId]) {
+    resultData = jobsCache[activeJobId].result;
+  }
+
   try {
     var resp = await fetch('/api/chat', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({message: msg, job_id: activeJobId}),
+      body: JSON.stringify({message: msg, job_id: activeJobId || '', result_data: resultData}),
     });
     var data = await resp.json();
     container.removeChild(loading);

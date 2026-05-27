@@ -114,49 +114,43 @@ async def stream_events(job_id: str):
 
 class ChatRequest(BaseModel):
     message: str
-    job_id: str
+    job_id: str = ""
+    result_data: dict | None = None  # frontend sends result JSON directly
 
 
 @app.post("/api/chat")
 async def chat_with_result(req: ChatRequest):
-    """Ask a follow-up question about a job's research results."""
-    job = jobs.get(req.job_id)
-    if not job or not job.result:
-        return {"error": "No results to chat about"}
+    """Ask a follow-up question about research results."""
+    import os
+    from openai import AsyncOpenAI
 
-    result_json = json.dumps(job.result, indent=2)
-    prompt = (
-        f"You are a helpful research assistant. The user is asking about research results.\n\n"
-        f"Research results:\n{result_json}\n\n"
-        f"User question: {req.message}\n\n"
-        f"Answer based on the research results above. Be concise and specific. "
-        f"If the answer isn't in the results, say so."
-    )
+    # Use result from request body (localStorage) or fall back to server memory
+    result = req.result_data
+    if not result and req.job_id:
+        job = jobs.get(req.job_id)
+        if job and job.result:
+            result = job.result
 
-    backend = _get_llm_backend()
+    if not result:
+        return {"error": "No results to chat about. Run a research query first."}
+
+    result_json = json.dumps(result, indent=2)
+
     try:
-        if backend == "openai":
-            from openai import AsyncOpenAI
-            import os
-            client = AsyncOpenAI()
-            response = await client.responses.create(
-                model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
-                instructions="You are a concise research assistant. Answer based on provided research data.",
-                input=prompt,
-            )
-            return {"reply": response.output_text}
-        else:
-            # Claude CLI fallback
-            import asyncio, subprocess
-            proc = await asyncio.create_subprocess_exec(
-                "claude", "-p", prompt,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            stdout, stderr = await proc.communicate()
-            if proc.returncode != 0:
-                return {"error": f"LLM failed: {stderr.decode()[:200]}"}
-            return {"reply": stdout.decode().strip()}
+        client = AsyncOpenAI()
+        response = await client.responses.create(
+            model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
+            instructions=(
+                "You are a concise research assistant. Answer questions based on the research data provided. "
+                "Be specific, cite sources from the data when relevant. "
+                "If the answer isn't in the research data, say so clearly."
+            ),
+            input=(
+                f"Research data:\n{result_json}\n\n"
+                f"User question: {req.message}"
+            ),
+        )
+        return {"reply": response.output_text}
     except Exception as e:
         return {"error": str(e)}
 

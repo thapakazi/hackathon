@@ -4,7 +4,7 @@
 **Date:** TBD (around May 28, 2026)
 **Location:** 625 2nd St, San Francisco, CA 94107
 **Duration:** ~3 hours
-**Stack:** Python, asyncio, Pydantic, Claude API, Bright Data, FastAPI
+**Stack:** Python, asyncio, Pydantic, Claude API, FastAPI, pluggable scrapers
 
 ## Goal
 
@@ -50,7 +50,7 @@ Build a production-grade deep-research agent that takes a company/market questio
 }
 ```
 
-The schema is a starting point — we expect to iterate on it during the hackathon based on what Bright Data provides and what the judges emphasize.
+The schema is a starting point — we expect to iterate on it during the hackathon based on what's available and what the judges emphasize.
 
 ## Architecture
 
@@ -63,11 +63,19 @@ The schema is a starting point — we expect to iterate on it during the hackath
      |
 [Queue + Rate Limiter] — asyncio.Semaphore + token bucket, configurable RPS
      |
-[Retriever: 2-tier]
-     |-- Fast path: lightweight HTTP fetch via Bright Data Web Unlocker
-     |-- Detect JS placeholders / broken content
-     |-- Fallback: Bright Data Scraping Browser (headless)
-     |-- Session pinning + geo controls per request
+[Scraper Plugin Manager] — selects + chains scrapers based on config & fallback rules
+     |
+     |  ┌─────────────────────────────────────────────┐
+     |  │         Pluggable Scraper Backends           │
+     |  │                                              │
+     |  │  [httpx]        — fast, lightweight, free    │
+     |  │  [Bright Data]  — proxy, SERP, geo controls  │
+     |  │  [browser-use]  — AI-driven browser agent    │
+     |  │  [Playwright]   — headless browser, reliable │
+     |  │  [Firecrawl]    — managed scraping API       │
+     |  │  [Crawl4AI]     — open-source LLM scraping   │
+     |  │  [... custom]   — implement ScraperPlugin    │
+     |  └─────────────────────────────────────────────┘
      |
 [Content Quality Gate] — detect consent walls, A/B noise, skeleton HTML
      |
@@ -79,6 +87,92 @@ The schema is a starting point — we expect to iterate on it during the hackath
      |
 [JSON Output + Metrics]
 ```
+
+## Scraper Plugin System
+
+The retrieval layer is **plug-and-play**. Every scraper backend implements a common interface:
+
+```python
+class ScraperPlugin(ABC):
+    name: str
+    tier: str  # "fast" or "browser" — determines fallback ordering
+
+    async def scrape(self, url: str, options: ScrapeOptions) -> ScrapeResult:
+        """Fetch content from URL. Returns raw HTML/text + metadata."""
+        ...
+
+    async def health_check(self) -> bool:
+        """Can this plugin operate right now? (keys configured, service up)"""
+        ...
+```
+
+**`ScrapeResult`** is a standard envelope every plugin returns:
+
+```python
+@dataclass
+class ScrapeResult:
+    url: str
+    content: str              # extracted text/HTML
+    status: str               # "success" | "degraded" | "failed"
+    fetch_method: str         # plugin name
+    latency_ms: int
+    metadata: dict            # plugin-specific extras (proxy zone, session id, etc.)
+```
+
+### Available Plugins
+
+| Plugin | Tier | Cost | Best For | Needs API Key |
+|--------|------|------|----------|---------------|
+| `httpx` | fast | Free | Static pages, APIs, server-rendered sites | No |
+| `bright_data` | fast + browser | Paid | Geo-pinning, anti-bot bypass, SERP, session control | Yes |
+| `browser_use` | browser | Free* | JS-heavy pages, AI-driven interaction (clicks, scrolls) | No (uses local browser) |
+| `playwright` | browser | Free | JS-heavy pages, reliable headless scraping | No |
+| `firecrawl` | fast | Paid | Managed scraping, auto-extraction | Yes |
+| `crawl4ai` | fast + browser | Free | LLM-optimized scraping, markdown output | No |
+
+*browser-use requires a local browser install
+
+### Fallback Chain
+
+The plugin manager runs a configurable **fallback chain**:
+
+```yaml
+# config: scraper chain
+scrapers:
+  - name: httpx           # try cheap/fast first
+    tier: fast
+  - name: bright_data     # proxy fallback if httpx gets blocked
+    tier: fast
+  - name: browser_use     # full browser if JS detected
+    tier: browser
+```
+
+1. Try the first `fast` tier plugin
+2. If content fails quality gate (JS placeholders, blocked, empty) → try next fast plugin
+3. If all fast plugins fail → escalate to `browser` tier
+4. If browser tier fails → mark source as failed, move on
+
+Each step in the chain is logged with why the previous one was skipped.
+
+### Adding a New Plugin
+
+Drop a file in `agent/scrapers/`, implement `ScraperPlugin`, register it:
+
+```python
+# agent/scrapers/my_scraper.py
+class MyScraperPlugin(ScraperPlugin):
+    name = "my_scraper"
+    tier = "fast"
+
+    async def scrape(self, url, options):
+        # your logic
+        return ScrapeResult(...)
+
+    async def health_check(self):
+        return True
+```
+
+No other code changes needed — the plugin manager auto-discovers registered scrapers.
 
 ## Components
 
@@ -102,30 +196,33 @@ The schema is a starting point — we expect to iterate on it during the hackath
 - Prevents thundering herd — tasks are queued and released at controlled rate
 - Each task tracks queue wait time in metrics
 
-### 4. Retriever — 2-Tier (`agent/retriever.py`)
+### 4. Scraper Plugin Manager (`agent/scraper_manager.py`)
 
-**Fast path:**
-- Lightweight HTTP fetch via Bright Data Web Unlocker / SERP API
-- Fast, cheap, works for static and server-rendered pages
+Orchestrates the fallback chain across pluggable scraper backends.
 
-**JS detection + browser fallback:**
-- After fast path, run heuristics to detect JS placeholders:
-  - Content length suspiciously short
-  - Known skeleton patterns (empty divs, `<noscript>`, loader spinners)
-  - Missing expected content markers
-- If detected, retry via Bright Data Scraping Browser (headless Chromium)
-- Browser requests use session pinning to avoid A/B variant inconsistency
+- Loads configured plugins, runs `health_check()` at startup to skip unconfigured ones
+- For each URL, walks the fallback chain: fast tier first, browser tier on JS/block detection
+- Each plugin returns a standardized `ScrapeResult` — the manager doesn't care about internals
+- Logs every attempt with plugin name, outcome, and why it escalated
 
-**Session + geo controls:**
-- Pin geographic location via Bright Data proxy zones when query is geo-sensitive
-- Maintain session IDs for consistency across related requests
-- Handle consent/cookie interstitials via Bright Data's built-in bypass
-
-**Retry logic:**
-- Max 3 retries per source (configurable)
+**Retry logic (per plugin attempt):**
+- Max 3 retries per source per plugin (configurable)
 - Exponential backoff: 1s, 2s, 4s
 - Bounded total retry budget per job to prevent runaway costs
 - Each retry logged with reason
+
+### 4a. Scraper Plugins (`agent/scrapers/`)
+
+Each plugin is a self-contained file implementing `ScraperPlugin`:
+
+- `httpx_plugin.py` — plain HTTP fetch, always available, zero cost
+- `bright_data_plugin.py` — proxy/SERP/browser via Bright Data APIs, geo + session controls
+- `browser_use_plugin.py` — AI-driven browser agent for complex JS pages
+- `playwright_plugin.py` — headless Chromium for reliable JS rendering
+- `firecrawl_plugin.py` — managed scraping API with auto-extraction
+- `crawl4ai_plugin.py` — open-source LLM-optimized scraper
+
+We'll start the hackathon with `httpx` + `bright_data` (since they're the sponsor), and add `browser_use` or `playwright` as the browser-tier fallback. Other plugins are ready to drop in.
 
 ### 5. Content Quality Gate (`agent/quality_gate.py`)
 
@@ -193,16 +290,33 @@ Single HTML file, no build step, no npm. Served by FastAPI at `/dashboard`.
 ## Configuration (`config.py`)
 
 ```python
-BRIGHT_DATA_API_KEY = env("BRIGHT_DATA_API_KEY")
+# API Keys (only needed for plugins you use)
 CLAUDE_API_KEY = env("CLAUDE_API_KEY")
+BRIGHT_DATA_API_KEY = env("BRIGHT_DATA_API_KEY", default=None)
+FIRECRAWL_API_KEY = env("FIRECRAWL_API_KEY", default=None)
+
+# Rate limiting
 MAX_CONCURRENT_REQUESTS = 5
 MAX_RPS = 10
+
+# Retry
 MAX_RETRIES_PER_SOURCE = 3
 RETRY_BACKOFF_BASE = 1.0  # seconds
 TOTAL_RETRY_BUDGET = 15   # max total retries per job
-REQUEST_TIMEOUT = 30       # seconds per request
-BROWSER_FALLBACK_TIMEOUT = 60
+
+# Timeouts
+REQUEST_TIMEOUT = 30       # seconds per fast-tier request
+BROWSER_TIMEOUT = 60       # seconds per browser-tier request
+
+# Quality gate
 MIN_CONTENT_LENGTH = 200   # chars, below this = suspect
+
+# Scraper chain (ordered)
+SCRAPER_CHAIN = [
+    {"name": "httpx", "tier": "fast"},
+    {"name": "bright_data", "tier": "fast"},
+    {"name": "browser_use", "tier": "browser"},
+]
 ```
 
 ## Project Structure
@@ -212,26 +326,36 @@ events/2026-05-28-web-research-agents/
   src/
     agent/
       __init__.py
-      planner.py          # Query decomposition via Claude
-      retriever.py         # 2-tier fetch: fast path + browser fallback
-      quality_gate.py      # Detect bad content before extraction
-      extractor.py         # Claude-powered claim + citation extraction
-      validator.py         # Pydantic schemas + semantic checks
-      rate_limiter.py      # Semaphore + token bucket
-      metrics.py           # Counters, latency, cost tracking
-      logger.py            # Structured per-step event logging + SSE
+      planner.py            # Query decomposition via LLM
+      scraper_manager.py    # Plugin manager + fallback chain
+      scrapers/
+        __init__.py
+        base.py             # ScraperPlugin ABC + ScrapeResult
+        httpx_plugin.py     # Plain HTTP fetch
+        bright_data_plugin.py
+        browser_use_plugin.py
+        playwright_plugin.py
+        firecrawl_plugin.py
+        crawl4ai_plugin.py
+      quality_gate.py       # Detect bad content before extraction
+      extractor.py          # LLM-powered claim + citation extraction
+      validator.py          # Pydantic schemas + semantic checks
+      rate_limiter.py       # Semaphore + token bucket
+      metrics.py            # Counters, latency, cost tracking
+      logger.py             # Structured per-step event logging + SSE
     static/
-      dashboard.html       # Single-page live dashboard
-    main.py                # FastAPI server + CLI entrypoint
-    config.py              # Environment-based configuration
+      dashboard.html        # Single-page live dashboard
+    main.py                 # FastAPI server + CLI entrypoint
+    config.py               # Environment-based configuration
     requirements.txt
     .env.example
   docs/
-    architecture.md        # This spec (for reference during hackathon)
+    architecture.md         # This spec (for reference during hackathon)
 ```
 
 ## Dependencies
 
+**Core (always installed):**
 ```
 fastapi
 uvicorn
@@ -242,7 +366,15 @@ sse-starlette
 python-dotenv
 ```
 
-Intentionally minimal. No LangChain, no heavy frameworks.
+**Optional (per scraper plugin):**
+```
+browser-use        # for browser_use plugin
+playwright         # for playwright plugin
+firecrawl-py       # for firecrawl plugin
+crawl4ai           # for crawl4ai plugin
+```
+
+Intentionally minimal core. Scraper plugins declare their own deps — only install what you use.
 
 ## Hackathon Time Budget (3 hours)
 

@@ -1,0 +1,81 @@
+<h2>Step Detail View</h2>
+<p class="subtitle">When you click a completed run, what should the main panel show?</p>
+
+<div class="options">
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>Steps + Collapsible JSON Result</h3>
+      <div class="mockup">
+        <div class="mockup-header">marphalabs.com — "core product and target audience"</div>
+        <div class="mockup-body" style="font-family: monospace; font-size: 11px; padding: 12px; background: #0d1117;">
+          <div style="color: #8b949e; margin-bottom: 8px;">Completed in 5.1s · 4 citations</div>
+
+          <div style="margin-bottom: 12px;">
+            <div style="color: #3fb950; margin: 6px 0; padding: 6px; background: #0d1b12; border-radius: 4px;">
+              ✓ <b>httpx fetch</b> — 200 OK · 0.4s · fast_path
+            </div>
+            <div style="color: #3fb950; margin: 6px 0; padding: 6px; background: #0d1b12; border-radius: 4px;">
+              ✓ <b>Bot wall check</b> — clean · 0.01s
+            </div>
+            <div style="color: #3fb950; margin: 6px 0; padding: 6px; background: #0d1b12; border-radius: 4px;">
+              ✓ <b>LLM extraction</b> — claude_cli · 4.2s
+            </div>
+            <div style="color: #3fb950; margin: 6px 0; padding: 6px; background: #0d1b12; border-radius: 4px;">
+              ✓ <b>Schema validation</b> — passed · 0.01s
+            </div>
+          </div>
+
+          <div style="border-top: 1px solid #30363d; padding-top: 8px;">
+            <div style="color: #58a6ff; cursor: pointer; margin-bottom: 6px;">▼ Result JSON</div>
+            <pre style="color: #c9d1d9; background: #161b22; padding: 8px; border-radius: 4px; font-size: 10px; overflow-x: auto;">{
+  "company_name": "Marpha Labs",
+  "core_product_value": "AI-powered builder collective",
+  "target_audience": ["engineers", "scientists"],
+  "citations": [
+    {"source_url": "https://marphalabs.com", "snippet": "global group of builders..."}
+  ]
+}</pre>
+          </div>
+        </div>
+      </div>
+      <p>Steps always visible, JSON result expandable below. Simple and linear.</p>
+    </div>
+  </div>
+
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>Steps + Tabs (Steps / Result / Raw)</h3>
+      <div class="mockup">
+        <div class="mockup-header">marphalabs.com — "core product and target audience"</div>
+        <div class="mockup-body" style="font-family: monospace; font-size: 11px; padding: 12px; background: #0d1117;">
+          <div style="color: #8b949e; margin-bottom: 8px;">Completed in 5.1s · 4 citations</div>
+
+          <!-- Tabs -->
+          <div style="display: flex; gap: 0; margin-bottom: 12px; border-bottom: 1px solid #30363d;">
+            <div style="padding: 6px 14px; color: #58a6ff; border-bottom: 2px solid #58a6ff;">Steps</div>
+            <div style="padding: 6px 14px; color: #8b949e;">Result</div>
+            <div style="padding: 6px 14px; color: #8b949e;">Raw HTML</div>
+          </div>
+
+          <div style="margin-bottom: 12px;">
+            <div style="color: #3fb950; margin: 6px 0; padding: 6px; background: #0d1b12; border-radius: 4px;">
+              ✓ <b>httpx fetch</b> — 200 OK · 0.4s · fast_path
+            </div>
+            <div style="color: #3fb950; margin: 6px 0; padding: 6px; background: #0d1b12; border-radius: 4px;">
+              ✓ <b>Bot wall check</b> — clean
+            </div>
+            <div style="color: #3fb950; margin: 6px 0; padding: 6px; background: #0d1b12; border-radius: 4px;">
+              ✓ <b>LLM extraction</b> — claude_cli · 4.2s
+            </div>
+            <div style="color: #3fb950; margin: 6px 0; padding: 6px; background: #0d1b12; border-radius: 4px;">
+              ✓ <b>Schema validation</b> — passed
+            </div>
+          </div>
+        </div>
+      </div>
+      <p>Tabbed view: Steps tab for progress, Result tab for formatted JSON, Raw tab for fetched HTML. More organized but more to build.</p>
+    </div>
+  </div>
+</div>

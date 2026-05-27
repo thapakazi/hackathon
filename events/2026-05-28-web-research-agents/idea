@@ -1,0 +1,4 @@
+* E
+
+
+curl https://api.brightdata.com/request -H "Content-Type: application/json" -H "Authorization: Bearer 732a9b3e-8ebc-4de2-bb81-08eaad2a33ca" -d "{\"zone\": \"serp_api1\",\"url\": \"https://www.google.com/search?q=pizza\", \"format\": \"raw\"}"
