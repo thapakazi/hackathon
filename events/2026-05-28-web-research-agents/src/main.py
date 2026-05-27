@@ -255,8 +255,8 @@ Rules:
 - Every fact must be backed by a snippet from the source.
 - If a field cannot be determined from the content, use "Unknown" for strings or an empty list for arrays."""
 
-# LLM backend: "claude_cli" (free, uses claude code CLI), "gemini" (needs GOOGLE_API_KEY)
-# Auto-detects: uses gemini if GOOGLE_API_KEY is set, otherwise claude_cli
+# LLM backend: "openai", "gemini", "claude_cli", or "auto"
+# Auto-detects: openai if OPENAI_API_KEY set, gemini if GOOGLE_API_KEY set, otherwise claude_cli
 LLM_BACKEND = os.getenv("LLM_BACKEND", "auto")
 
 
@@ -264,8 +264,11 @@ def _get_llm_backend() -> str:
     """Determine which LLM backend to use."""
     if LLM_BACKEND != "auto":
         return LLM_BACKEND
-    key = os.getenv("GOOGLE_API_KEY", "")
-    if key and not key.startswith("your-"):
+    openai_key = os.getenv("OPENAI_API_KEY", "")
+    if openai_key and not openai_key.startswith("your-"):
+        return "openai"
+    google_key = os.getenv("GOOGLE_API_KEY", "")
+    if google_key and not google_key.startswith("your-"):
         return "gemini"
     return "claude_cli"
 
@@ -285,6 +288,20 @@ async def _call_llm_gemini(prompt: str) -> ResearchResult:
         },
     )
     return ResearchResult.model_validate_json(response.text)
+
+
+async def _call_llm_openai(prompt: str) -> ResearchResult:
+    """Call OpenAI with structured output via response_format."""
+    from openai import AsyncOpenAI
+
+    client = AsyncOpenAI()
+    response = await client.responses.parse(
+        model=os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
+        instructions=SYSTEM_PROMPT,
+        input=prompt,
+        text_format=ResearchResult,
+    )
+    return response.output_parsed
 
 
 async def _call_llm_claude_cli(prompt: str) -> ResearchResult:
@@ -325,12 +342,14 @@ async def _call_llm(prompt: str) -> ResearchResult:
     backend = _get_llm_backend()
     logger.info(f"[llm] Backend: {backend}")
 
-    if backend == "gemini":
+    if backend == "openai":
+        return await _call_llm_openai(prompt)
+    elif backend == "gemini":
         return await _call_llm_gemini(prompt)
     elif backend == "claude_cli":
         return await _call_llm_claude_cli(prompt)
     else:
-        raise ValueError(f"Unknown LLM_BACKEND: {backend}. Use 'gemini', 'claude_cli', or 'auto'.")
+        raise ValueError(f"Unknown LLM_BACKEND: {backend}. Use 'openai', 'gemini', 'claude_cli', or 'auto'.")
 
 
 async def extract_research(html_content: str, source_url: str, question: str, event_callback: EventCallback = None) -> ResearchResult:
