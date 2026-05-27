@@ -67,12 +67,12 @@
 <div class="main">
   <div class="main-header">Research Agent Dashboard</div>
   <div class="form">
-    <input type="text" id="url-input" placeholder="https://stripe.com">
-    <input type="text" id="question-input" placeholder="What is this company's core product?" value="What is this company's core product and who is their target audience?">
+    <input type="text" id="url-input" placeholder="https://stripe.com (optional — SERP discovers URLs)">
+    <input type="text" id="question-input" placeholder="What is Stripe's pricing strategy?" value="What is this company's core product and who is their target audience?">
     <button id="submit-btn" onclick="submitResearch()">Research</button>
   </div>
   <div class="content" id="content">
-    <div class="empty-state">Submit a URL to start researching</div>
+    <div class="empty-state">Enter a question to start researching<br><span style="font-size:11px;margin-top:4px;display:block;">URL is optional — Bright Data SERP will discover sources automatically</span></div>
   </div>
 </div>
 
@@ -108,7 +108,7 @@ function loadFromStorage() {
 async function submitResearch() {
   const url = document.getElementById('url-input').value.trim();
   const question = document.getElementById('question-input').value.trim();
-  if (!url) return;
+  if (!question) return;
 
   const btn = document.getElementById('submit-btn');
   btn.disabled = true;
@@ -185,7 +185,7 @@ function renderSidebar() {
   list.innerHTML = sorted.map(function(j) {
     const icon = j.status === 'running' ? '\u27F3' : j.status === 'completed' ? '\u2713' : '\u2717';
     const cls = 'status-' + j.status;
-    const domain = j.url.replace(/^https?:\/\//, '').split('/')[0];
+    const domain = j.url ? j.url.replace(/^https?:\/\//, '').split('/')[0] : j.question.slice(0, 30) + '...';
     const dur = j.duration_ms ? (j.duration_ms/1000).toFixed(1) + 's' : '...';
     const active = j.job_id === activeJobId ? 'active' : '';
     return '<div class="sidebar-item ' + active + '" onclick="selectJob(\'' + j.job_id + '\')">'
@@ -195,9 +195,21 @@ function renderSidebar() {
   }).join('');
 }
 
+const STEP_LABELS = {
+  'serp_search': 'SERP Discovery',
+  'fetch_tier1': 'httpx Fetch',
+  'fetch_brightdata': 'Bright Data Unlocker',
+  'bot_check': 'Bot Wall Check',
+  'fetch_tier2': 'Playwright Render',
+  'fetch_tier3': 'browser-use AI',
+  'llm_extract': 'LLM Extraction',
+  'validation': 'Schema Validation',
+  'job': 'Job',
+};
+
 function renderJob(job) {
   const content = document.getElementById('content');
-  const domain = job.url.replace(/^https?:\/\//, '').split('/')[0];
+  const domain = job.url ? job.url.replace(/^https?:\/\//, '').split('/')[0] : 'SERP discovery';
 
   let stepsHtml = job.steps
     .filter(function(s) { return s.step !== 'job'; })
@@ -208,9 +220,10 @@ function renderJob(job) {
         : s.status === 'failed' ? 'failed' : 'pending';
       let icon = cls === 'success' ? '\u2713' : cls === 'running' ? '\u27F3' : cls === 'escalated' ? '\u2197' : cls === 'failed' ? '\u2717' : '\u25CB';
       let dur = s.duration_ms ? (s.duration_ms/1000).toFixed(1) + 's' : '';
+      let label = STEP_LABELS[s.step] || s.step;
       return '<div class="step ' + cls + '">'
         + '<div class="step-icon">' + icon + '</div>'
-        + '<div class="step-name">' + s.step + '</div>'
+        + '<div class="step-name">' + label + '</div>'
         + '<div class="step-detail">' + (s.detail || s.status) + '</div>'
         + '<div class="step-time">' + dur + '</div>'
         + '</div>';

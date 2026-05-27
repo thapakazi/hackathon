@@ -36,7 +36,7 @@ jobs: dict[str, Job] = {}
 # --- Request model ---
 
 class ResearchRequest(BaseModel):
-    url: str
+    url: str = ""
     question: str = "What is this company's core product and who is their target audience?"
 
 
@@ -120,9 +120,10 @@ async def _run_job(job: Job):
 
     t0 = time.time()
     try:
+        urls = [job.url] if job.url else None
         results = await run_research(
             question=job.question,
-            urls=[job.url],
+            urls=urls,
             event_callback=emit,
         )
         job.duration_ms = (time.time() - t0) * 1000
